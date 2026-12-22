@@ -45,7 +45,7 @@ class TestWakyu(unittest.TestCase):
             with self.subTest(kind):
                 bow = Wakyu(kind)
                 previous = None
-                for d in np.arange(brace, full + 0.5):
+                for d in np.append(np.arange(brace, full), full):
                     p = bow.evaluate(d)
                     self.assertTrue(np.isfinite(p.mesh).all())
                     self.assertEqual(p.mesh.shape, (17676, 3))
@@ -79,6 +79,7 @@ class TestWakyu(unittest.TestCase):
 
     def test_illustration(self):
         # 作画見本の「引き絞り」は、弓の長さと弦をそろえると並寸のフルドローに近い。
+        # 並寸の寸法を変えたときは、下の許容差も見直す。
         with np.load(DATA, allow_pickle=False) as z:
             sketch = spine(z["reference"][2])
         bow = Wakyu("namisun")

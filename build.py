@@ -71,6 +71,10 @@ with np.load(src, allow_pickle=False) as data:
         m = bpy.data.materials.new(f"和弓 {i + 1:02d}")
         m.diffuse_color = color[:4]
         m.roughness = float(color[4])
+        # EEVEE と Cycles でも、ソリッド表示と同じ色で写るようにする。
+        shader = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+        shader.inputs["Base Color"].default_value = color[:4]
+        shader.inputs["Roughness"].default_value = float(color[4])
         paints.append(m)
 key = "引き尺_cm"
 
@@ -153,6 +157,8 @@ def make(kind, x0, tone):
     bow = bpy.data.objects.new(name, mesh)
     col.objects.link(bow)
     bow.location = (x0, 0, 0)
+    # アセットとして置いたとき、握りの中心が置いた所に来る。
+    col.instance_offset = bow.location
     bow[key] = float(x.min())
     bow.id_properties_ui(key).update(
         min=float(x.min()),
@@ -195,7 +201,8 @@ def make(kind, x0, tone):
             drive(o.driver_add("location", j), bow, x, markers[:, i, j])
     col.asset_mark()
     col.asset_data.description = (
-        "握り原点。弓を選択しオブジェクトのカスタムプロパティ「引き尺_cm」を変更。"
+        "握り原点。インポート方法を「アペンド」にして置き、"
+        "弓を選択してカスタムプロパティ「引き尺_cm」を変更。"
         f"弓の長さ {size.length / 10:.0f} cm（弓の曲線に沿って測る）、"
         f"張り顔 {x.min():.1f} cm、フルドロー {x.max():.1f} cm。"
     )
@@ -240,7 +247,7 @@ for screen in bpy.data.screens:
             sp.overlay.show_overlays = False
             sp.region_3d.view_perspective = "ORTHO"
             sp.region_3d.view_location = (-0.39, 0, 0.32)
-            sp.region_3d.view_distance = 2.70
+            sp.region_3d.view_distance = 3.2
             sp.region_3d.view_rotation = Quaternion((0.70710678, 0.70710678, 0, 0))
 info = bpy.data.texts.new("使い方.txt")
 table = "\n".join(
@@ -254,12 +261,15 @@ info.write(f"""和弓ライブラリ v2
 {table}
 
 弓の長さは、末弭の先から本弭の先まで、弓の曲線に沿って測った値です。
-張り顔とフルドローは、握りの弦側の面から弦までの距離です。原点からは {face:.2f} を足します。
+張り顔は、引いていないときの、握りの中央の弦側の面から弦までの距離です。
+フルドローと引き尺は、同じ所から筈まで、矢の方向に測ります。握りの中心からなら {face:.2f} を足します。
 
 弓身を選択し、オブジェクトプロパティのいちばん下にあるカスタムプロパティを開きます。
 引き尺_cm の数字をドラッグ、または数値を入力してください。キーフレームも設定できます。
 他のシーンに持ち込むときはファイル → アペンド → このファイル → Collection → 必要な弓を選択。
 筈・末弭・本弭の空オブジェクトが追従します。弓身を移動・回転して配置してください。
+移動や回転を「適用」（Ctrl+A）すると、空オブジェクトが弦から外れるので使わないでください。
+矢を合わせるときは、矢の「位置コピー」のターゲットに弓身、頂点グループに「筈」を指定します。
 弦を引く設定は弓身の引き尺だけです。個別のシェイプキーを編集する必要はありません。
 スクリプトの自動実行は不要。実射の張力や弾道の計算には使えません。
 """)

@@ -61,7 +61,7 @@ for j, (kind, size) in enumerate(SIZES.items()):
             line(spine[i:k], "#e0c387", 5.6)
         for i, k in [(0, 6), (444, 477), (714, 721)]:
             line(spine[i:k], "#155c59", 6.3)
-        # 寸法線。握りの中央の高さで、弦側の面から弦まで。
+        # 寸法線。握りの中央の高さで、弦側の面から筈の真下まで。
         (x0, y), (x1, _) = screen([[-b.face, 0.0, 0.0], [-b.face - d, 0.0, 0.0]])
         line([(x0, y), (x1, y)], "#c14620", 1.4)
         for x in (x0, x1):
@@ -74,5 +74,5 @@ for j, (kind, size) in enumerate(SIZES.items()):
         label(center, 632, name, 16, "#3d625d", where="middle")
         label(center, 662, f"{d / 10:.1f} cm", 24, where="middle")
 svg.append("</svg>")
-with Path(sys.argv[1]).open("x") as f:
+with Path(sys.argv[1]).open("x", encoding="utf-8", newline="\n") as f:
     f.write("\n".join(svg) + "\n")

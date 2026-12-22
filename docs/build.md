@@ -6,7 +6,7 @@
 
 リポジトリの v2.0.0 を開き、[形状データ](https://github.com/kotaroyamame/wakyu-blender/releases/download/v2.0.0/wakyu-data.npz) をリポジトリ直下に配置します。形状データの中身は v1.0.0 と同じです。[SHA256SUMS.txt](https://github.com/kotaroyamame/wakyu-blender/releases/download/v2.0.0/SHA256SUMS.txt) に配布物のチェックサムがあります。`build.py` も入力の SHA-256 を検査します。
 
-Blender 5.1.2 のコマンドラインから、空のバックグラウンドプロセスで実行します。出力ファイルには未使用の名前を指定します。Blenderに付属するNumPyと標準ライブラリで構築できます。
+Blender 5.1.2 のコマンドラインから、空のバックグラウンドプロセスで実行します。`blender` は実行ファイルの場所に読み替えます。macOS では `/Applications/Blender.app/Contents/MacOS/Blender` です。出力ファイルには未使用の名前を指定します。Blenderに付属するNumPyと標準ライブラリで構築できます。
 
 ```sh
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python build.py -- wakyu-data.npz sample.blend
@@ -17,7 +17,7 @@ blender --background --factory-startup --disable-autoexec sample.blend --python-
 
 ## 寸法を変える
 
-三種類の寸法は [wakyu/profile.py](../wakyu/profile.py) の `SIZES` にまとめています。弓の長さ、張り顔、フルドローを mm で書き換えて再構築すると、弦の長さと弓の形は計算し直されます。検査用の寸法は `tests` の2つのファイルに別に書いてあるので、あわせて直します。
+三種類の寸法は [wakyu/profile.py](../wakyu/profile.py) の `SIZES` にまとめています。弓の長さ、張り顔、フルドローを mm で書き換えて再構築すると、弦の長さと弓の形は計算し直されます。検査用の寸法は `tests` の2つのファイルの先頭に別に書いてあるので、あわせて直します。並寸を変えたときは、作画見本と比べる `test_illustration` の許容差も見直してください。
 
 ## Pythonから輪郭を取得する
 
@@ -33,7 +33,7 @@ print(start.draw, pose.nock, pose.cords)
 print(pose.arc.shape, pose.mesh.shape)
 ```
 
-`mesh` は弓身721断面×24頂点と弦31断面×12頂点、`arc` は弓身の中心線です。`top` と `bottom` は弦の取付点、`nock` は筈です。引き尺は握りの弦側の面から測るので、筈のX座標は `-(引き尺 + bow.face)` になります。別の場所に入力ファイルを置く場合は `Wakyu(kind, data=path)` で指定します。
+`mesh` は弓身721断面×24頂点と弦31断面×12頂点、`arc` は弓身の中心線です。`top` と `bottom` は弦の取付点、`nock` は筈です。引き尺は握りの弦側の面から測るので、筈のX座標は `-(引き尺 + bow.face)` になります。別の場所に入力ファイルを置く場合は `Wakyu(kind, data=path)` で指定します。種類を省略すると並寸になります。
 
 ```sh
 python3 -m unittest discover -s tests -v
@@ -48,7 +48,7 @@ python3 docs/diagram.py preview.svg
 4. 引くときは、筈を矢の方向へまっすぐ動かします。弓身の各区間と上下の弦の長さが変わらないように、上下の弓の曲がる量を解きます。曲がり方の分布は見本に従います。
 5. Blender用には1 mm刻みで計算した全頂点の変位を少数のシェイプキーに分解します。位置と重みは標準ドライバーの曲線で補間します。引き尺が同じなら、アニメーションの時刻や速度によらず同じ弓の形になります。
 
-見本の「引き絞り」を並寸の長さにそろえると、並寸のフルドローとの差は二乗平均で約8 mmです。フルドローはどの種類も見本より少し深く曲がり、その分は見本の曲がり方をそのまま延長しています。「引かない」から「引き絞り」までの曲がる量に対して、延長は並寸で約7%、二寸伸びで約12%、四寸伸びで約17%です。
+見本の「引き絞り」を並寸の長さにそろえると、並寸のフルドローとの水平方向の差は、二乗平均で約8 mmです。フルドローはどの種類も見本より少し深く曲がり、その分は見本の曲がり方をそのまま延長しています。「引かない」から「引き絞り」までの曲がる量に対して、延長は並寸で約7%、二寸伸びで約12%、四寸伸びで約17%です。
 
 ### 長さの測り方
 

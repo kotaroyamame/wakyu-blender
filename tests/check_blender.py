@@ -27,7 +27,7 @@ spec = {
 }
 s = bpy.context.scene
 key = "引き尺_cm"
-assert len(s.objects) == 12
+assert len(s.objects) == 12 and s.unit_settings.scale_length == 1.0
 assert sorted(c.name for c in s.collection.children) == sorted(
     v[0] for v in spec.values()
 )
@@ -38,8 +38,19 @@ for name, _, brace, full in spec.values():
     ui = s.objects[name].id_properties_ui(key).as_dict()
     assert (ui["min"], ui["max"], ui["default"]) == (brace, full, brace), ui
     assert s.objects[name][key] == brace
+    # 拡大されていない。アセットとして置くと、握りの中心が置いた所に来る。
+    assert tuple(s.objects[name].scale) == (1.0, 1.0, 1.0), name
+    assert col.instance_offset == s.objects[name].location, name
 assert not bpy.data.libraries
 assert not any(t.use_module for t in bpy.data.texts)
+with np.load(data, allow_pickle=False) as z:
+    colors = z["colors"][:, :4]
+# ソリッド表示の色も、EEVEE や Cycles で写る色も、形状データの色と同じ。
+assert len(bpy.data.materials) == len(colors)
+for m, color in zip(bpy.data.materials, colors):
+    shader = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    for shown in (m.diffuse_color, shader.inputs["Base Color"].default_value):
+        np.testing.assert_allclose(shown, color, atol=0.000001, err_msg=m.name)
 
 
 def setdraw(o, x):
@@ -122,7 +133,8 @@ for k, b in bows.items():
     o = s.objects[spec[k][0]]
     result[k] = measure(o, k)
     # 保存した曲線の節目と、その中間の両方で照合する。
-    result[k].update(scan(o, b, np.arange(b.minimum, b.maximum + 0.25, 0.5)))
+    series = np.append(np.arange(b.minimum, b.maximum, 0.5), b.maximum)
+    result[k].update(scan(o, b, series))
 
 
 def append(nm):
@@ -148,21 +160,25 @@ for ob, n in zip((A, B, C, E), kinds):
         assert (
             ob.matrix_world @ Vector(q * 0.001) - child.matrix_world.translation
         ).length < 0.000003
-setdraw(B, 740.0)
-setdraw(C, 565.0)
-setdraw(E, 950.0)
-face = bows["namisun"].face
-for f, d in [(1, 150.0), (25, 530.0), (50, 850.0)]:
+# 1本目だけを張り顔からフルドローまで動かし、ほかの3本は止めておく。
+still = []
+for ob, n, u in zip((B, C, E), kinds[1:], (0.8, 0.5, 1.0)):
+    b = bows[n]
+    still.append((ob, b.minimum + u * (b.maximum - b.minimum), b.face))
+    setdraw(*still[-1][:2])
+b = bows[kinds[0]]
+keys = {1: b.minimum, 25: 0.5 * (b.minimum + b.maximum), 50: b.maximum}
+for f, d in keys.items():
     setdraw(A, d)
     A.keyframe_insert(data_path='["' + key + '"]', frame=f)
 for f in range(1, 51):
     bpy.context.scene.frame_set(f)
     d = A[key] * 10
-    assert abs(pins(shape(A))[15, 0] + d + face) < 0.001
-    for ob, fixed in ((B, 740.0), (C, 565.0), (E, 950.0)):
+    assert abs(pins(shape(A))[15, 0] + d + b.face) < 0.001
+    for ob, fixed, face in still:
         assert abs(pins(shape(ob))[15, 0] + fixed + face) < 0.001
-    if f in [1, 25, 50]:
-        assert abs(d - {1: 150.0, 25: 530.0, 50: 850.0}[f]) < 0.0001
+    if f in keys:
+        assert abs(d - keys[f]) < 0.0001
 result["別シーンに追加した弓の数"] = len(kinds)
 result["独立駆動の確認コマ数"] = 50
 with output.open("x") as f:

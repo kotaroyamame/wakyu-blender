@@ -10,7 +10,8 @@ from .profile import Wakyu
 
 def compress(data, kind, output):
     bow = Wakyu(kind, data)
-    samples = np.arange(bow.minimum, bow.maximum + 0.5)
+    # 1 mm 刻み。端数のある寸法でも、最後は必ずフルドローにする。
+    samples = np.append(np.arange(bow.minimum, bow.maximum), bow.maximum)
     base = bow.evaluate(bow.minimum).mesh
     # 元絵の全頂点について、残差の最大点をもとに独立成分を選ぶ。
     x = np.empty((len(samples), base.size), dtype="d")
