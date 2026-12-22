@@ -1,11 +1,12 @@
-"""Blenderを起動せず、3種類の弓の寸法と引いたときの形を検査する。"""
+"""Blenderを起動せず、3種類の弓の寸法と引いたときの形、見本の矢を検査する。"""
 
 import unittest
+from collections import Counter
 
 import numpy as np
 from numpy.linalg import norm
 
-from wakyu import Wakyu, gauge, metrics
+from wakyu import Wakyu, arrow, gauge, metrics
 from wakyu.profile import DATA, pins, spine
 
 # 弓の長さ、張り顔、フルドロー。計算に使う値とは別に、ここにも書いて照合する。
@@ -101,6 +102,38 @@ class TestWakyu(unittest.TestCase):
         for kind in ("v22", "kyudo233", "other"):
             with self.assertRaises(ValueError):
                 Wakyu(kind)
+
+
+class TestArrow(unittest.TestCase):
+    def test_sample(self):
+        a = arrow.sample()
+        v = a.vertices
+        # 筈の端が原点、先が +X、いちばん高い羽が +Z。
+        self.assertAlmostEqual(v[:, 0].min(), 0.0)
+        self.assertAlmostEqual(v[:, 0].max(), arrow.LENGTH)
+        self.assertAlmostEqual(v[v[:, 2].argmax(), 1], 0.0, delta=0.5)
+        self.assertEqual(len(a.faces), len(a.paint))
+        self.assertEqual(len(a.faces), len(a.smooth))
+        self.assertEqual(set(a.paint), set(range(len(arrow.PAINTS))))
+        # どの部品も閉じていて、面は外を向く。
+        edges = Counter(e for f in a.faces for e in zip(f, f[1:] + f[:1]))
+        for (p, q), n in edges.items():
+            self.assertEqual((n, edges[q, p]), (1, 1))
+        volume = sum(
+            np.linalg.det(v[[f[0], f[i], f[i + 1]]])
+            for f in a.faces
+            for i in range(1, len(f) - 1)
+        )
+        self.assertGreater(volume, 0.0)
+
+    def test_fit(self):
+        for kind, (_, brace, _) in SPEC.items():
+            with self.subTest(kind):
+                # 張り顔でも、羽は弓身より弦の側に収まる。弦は筈の溝に収まる。
+                self.assertLess(arrow.FLETCHING[1] - arrow.DEPTH, brace)
+                p = Wakyu(kind).evaluate(brace)
+                string = p.mesh[17304:].reshape(31, 12, 3)[15]
+                self.assertLess(abs(string[:, 1] - p.nock[1]).max(), arrow.GROOVE / 2)
 
 
 if __name__ == "__main__":

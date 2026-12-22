@@ -7,6 +7,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from wakyu import SIZES, Wakyu
+from wakyu import arrow as ya
 
 svg = [
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 690" width="1140" height="690">',
@@ -61,6 +62,11 @@ for j, (kind, size) in enumerate(SIZES.items()):
             line(spine[i:k], "#e0c387", 5.6)
         for i, k in [(0, 6), (444, 477), (714, 721)]:
             line(spine[i:k], "#155c59", 6.3)
+        if d == size.full:
+            # 見本の矢。弓の手前を通る。
+            tail = data.nock - [ya.DEPTH, 0.0, 0.0]
+            line(screen([tail, tail + [ya.LENGTH, 0.0, 0.0]]), "#6b4a2c", 2.0)
+            line(screen([tail + [x, 0.0, 0.0] for x in ya.FLETCHING]), "#a89a7c", 6.0)
         # 寸法線。握りの中央の高さで、弦側の面から筈の真下まで。
         (x0, y), (x1, _) = screen([[-b.face, 0.0, 0.0], [-b.face - d, 0.0, 0.0]])
         line([(x0, y), (x1, y)], "#c14620", 1.4)
