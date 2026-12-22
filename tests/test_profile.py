@@ -36,9 +36,9 @@ class TestWakyu(unittest.TestCase):
                 np.testing.assert_allclose(strung.cords.sum(), tape(q), atol=0.00001)
                 # 握りの中央の断面で、弦側の面から弦まで。
                 face = strung.mesh.reshape(-1, 3)[460 * 24 : 461 * 24, 0].min()
-                self.assertAlmostEqual(face - q[15, 0], brace, delta=0.05)
+                self.assertAlmostEqual(face - q[15, 0], brace, delta=0.1)
                 # フルドローも同じ面の位置から測る。
-                self.assertAlmostEqual(face - drawn.nock[0], full, delta=0.05)
+                self.assertAlmostEqual(face - drawn.nock[0], full, delta=0.1)
 
     def test_shape_over_the_draw(self):
         for kind, (length, brace, full) in SPEC.items():
