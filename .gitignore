@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.blend
+*.blend[0-9]*
+*.npz
+.venv/
+.DS_Store
+.ruff_cache/
+verification.json
