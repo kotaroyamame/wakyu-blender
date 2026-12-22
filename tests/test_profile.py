@@ -129,8 +129,7 @@ class TestArrow(unittest.TestCase):
     def test_fit(self):
         for kind, (_, brace, _) in SPEC.items():
             with self.subTest(kind):
-                # 張り顔でも、羽は弓身より弦の側に収まる。弦は筈の溝に収まる。
-                self.assertLess(arrow.FLETCHING[1] - arrow.DEPTH, brace)
+                # 弦は筈の溝に収まる。
                 p = Wakyu(kind).evaluate(brace)
                 string = p.mesh[17304:].reshape(31, 12, 3)[15]
                 self.assertLess(abs(string[:, 1] - p.nock[1]).max(), arrow.GROOVE / 2)

@@ -11,6 +11,7 @@ from numpy.linalg import norm
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mathutils import Euler, Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 from wakyu import Wakyu
 from wakyu import arrow as ya
@@ -208,14 +209,31 @@ def aim(o, b):
 
     for d in (b.minimum, 0.5 * (b.minimum + b.maximum), b.maximum):
         setdraw(o, d)
-        choose(o, 矢=None)
+        seat = choose(o, 矢=None)
         compare(seated, True)
+        # 見本の矢は、弓にも弦にも当たらない。
+        v = shape(o)
+        trees = [
+            BVHTree.FromPolygons(p.tolist(), [tuple(f.vertices) for f in m.polygons])
+            for p, m in ((v, o.data), (nocked(o) + pins(v)[15], seat.data))
+        ]
+        assert not trees[0].overlap(trees[1]), (o.name, d)
         for vertices, faces in ((a.vertices, a.faces), (fork, fork_faces)):
             for m in lie + stand:
                 ob = quarrel("試す矢", vertices, faces, m)
                 choose(o, 矢=ob)
                 compare(vertices - [ya.DEPTH, 0.0, 0.0], m in lie)
                 bpy.data.objects.remove(ob)
+    # 両端が同じ形の棒でも、軸は傾かない。原点に近い端が筈になる。
+    t = np.arange(8) * np.pi / 4
+    ring = np.c_[0 * t, 4 * np.cos(t), 4 * np.sin(t)]
+    rod = np.vstack([ring, ring + [1000, 0, 0]])
+    sides = [[i, (i + 1) % 8, (i + 1) % 8 + 8, i + 8] for i in range(8)]
+    for m in (lie[0], *lie[2:], *stand[:2]):
+        ob = quarrel("棒", rod, sides, m)
+        choose(o, 矢=ob)
+        compare(rod - [ya.DEPTH, 0, 0], m in lie)
+        bpy.data.objects.remove(ob)
     # 元の矢は、隠しても、どのコレクションに入れなくてもよい。
     ob = quarrel("試す矢", a.vertices * 100, a.faces, lie[1])
     ob.scale = (0.01, 0.01, 0.01)

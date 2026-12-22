@@ -139,10 +139,15 @@ def nocking(depth):
     arrow = out(node("GeometryNodeRealizeInstances", given_arrow))
     here = out(node("GeometryNodeInputPosition"))
     # いちばん遠い点の方向から始め、形が長く伸びた向きに寄せて、軸の見当を付ける。
+    # 両端が同じ形だと遠い点は両側にあるので、最初の1点の側へ折り返してから平均する。
     rel = vec("SUBTRACT", here, stat("Mean", here))
     far = vec("LENGTH", rel)
     tip = test("GREATER_EQUAL", far, num("MULTIPLY", stat("Max", far), 0.9999))
-    axis = vec("NORMALIZE", stat("Mean", rel, tip))
+    index = out(node("GeometryNodeInputIndex"))
+    first = num("ABSOLUTE", num("SUBTRACT", index, stat("Min", index, tip)))
+    first = stat("Mean", rel, test("LESS_THAN", first, 0.5))
+    side = num("SIGN", vec("DOT_PRODUCT", rel, first))
+    axis = vec("NORMALIZE", stat("Mean", scale(rel, side), tip))
     for _ in range(2):
         axis = stat("Sum", scale(rel, vec("DOT_PRODUCT", rel, axis)))
         axis = vec("NORMALIZE", axis)
@@ -150,47 +155,85 @@ def nocking(depth):
     along = vec("DOT_PRODUCT", rel, axis)
     low, high = stat("Min", along), stat("Max", along)
     thin = num("MULTIPLY", num("SUBTRACT", high, low), 0.005)
-    ends = (
-        stat("Mean", here, test("LESS_EQUAL", along, num("ADD", low, thin))),
-        stat("Mean", here, test("GREATER_EQUAL", along, num("SUBTRACT", high, thin))),
+    caps = (
+        test("LESS_EQUAL", along, num("ADD", low, thin)),
+        test("GREATER_EQUAL", along, num("SUBTRACT", high, thin)),
     )
+    ends = [stat("Mean", here, cap) for cap in caps]
     axis = vec("NORMALIZE", vec("SUBTRACT", ends[1], ends[0]))
     rel = vec("SUBTRACT", here, ends[0])
     along = vec("DOT_PRODUCT", rel, axis)
     low, high = stat("Min", along), stat("Max", along)
     ends = [vec("ADD", ends[0], scale(axis, v)) for v in (low, high)]
     length = num("SUBTRACT", high, low)
-    # 羽のある側が筈。軸を含む向きに立つ平らな面を羽とみなし、鏑や箆のような丸い面は
-    # 数えない。平らな矢尻と区別するため、端から離れた面ほど重く数える。
-    around = vec("CROSS_PRODUCT", axis, rel)
-    normal = on("FACE", out(node("GeometryNodeInputNormal"), "True Normal"))
-    wide = num("ABSOLUTE", vec("DOT_PRODUCT", normal, around))
-    wide = on("CORNER", wide)
-    off = vec("DOT_PRODUCT", normal, vec("CROSS_PRODUCT", around, axis))
-    flat = num("SUBTRACT", wide, num("MULTIPLY", num("ABSOLUTE", off), 2.0))
-    flat = num("DIVIDE", flat, num("ADD", wide, num("MULTIPLY", length, 1e-6)))
-    vane = num("MAXIMUM", flat, 0.0)
-    vane = num("MULTIPLY", vane, out(node("GeometryNodeInputMeshFaceArea")))
+    # 羽のある側が筈。軸を含む向きに立つ平らな面を羽とみなし、鏑や箆のような丸い面や、
+    # 軸に直角な切り口は数えない。反った矢でも箆を羽と取り違えないように、軸を18ほどの
+    # 区間に分け、区間ごとの中心から測る（端数は、断面が区間の境に重ならないようにするため）。
     place = num("DIVIDE", num("SUBTRACT", along, low), length)
     place = num("SUBTRACT", place, 0.5)
+    around = vec("CROSS_PRODUCT", axis, rel)
+    part = num("ROUND", num("MULTIPLY", place, 17.7))
+    core = node("GeometryNodeFieldAverage", around, part, data_type="FLOAT_VECTOR")
+    around = vec("SUBTRACT", around, out(core, "Mean"))
+    reach = vec("LENGTH", around)
+    normal = on("FACE", out(node("GeometryNodeInputNormal"), "True Normal"))
+    wide = on("CORNER", num("ABSOLUTE", vec("DOT_PRODUCT", normal, around)))
+    off = vec("DOT_PRODUCT", normal, vec("CROSS_PRODUCT", around, axis))
+    flat = num("SUBTRACT", wide, num("MULTIPLY", num("ABSOLUTE", off), 2.0))
+    flat = num("DIVIDE", num("MAXIMUM", flat, 0.0), on("CORNER", reach))
+    vane = num("MULTIPLY", flat, flat)
+    vane = num("MULTIPLY", vane, out(node("GeometryNodeInputMeshFaceArea")))
+    # 先に付く矢尻を軽くするため、端から離れた面ほど重く数える。
     inside = num("SUBTRACT", 0.5, num("ABSOLUTE", place))
     vane = num("MULTIPLY", vane, num("POWER", inside, 3.0))
-    vane = num("MULTIPLY", vane, num("SIGN", place))
-    lean = stat("Sum", vane, test("LESS_THAN", inside, 0.3), "FACE")
-    # 羽がなければ、矢の原点に近い端を筈にする。
+    # 平たい矢尻の面はどれも同じ向き、羽は何枚かが違う向きに立つ。面の向きの角度を2倍に
+    # して足し合わせ（表と裏を同じに扱うため）、向きのそろった分はほとんど数えない。
+    upright = out(node("ShaderNodeSeparateXYZ", axis), "Z")
+    upright = test("GREATER_THAN", num("ABSOLUTE", upright), 0.9)
+    up = choose(upright, (0.0, 0.0, 1.0), (0.0, -1.0, 0.0))
+    flank = vec("NORMALIZE", vec("CROSS_PRODUCT", up, axis))
+    lift = vec("CROSS_PRODUCT", axis, flank)
+    c, s = vec("DOT_PRODUCT", normal, flank), vec("DOT_PRODUCT", normal, lift)
+    double = node(
+        "ShaderNodeCombineXYZ",
+        num("SUBTRACT", num("MULTIPLY", c, c), num("MULTIPLY", s, s)),
+        num("MULTIPLY", num("MULTIPLY", c, s), 2.0),
+    )
+    double = scale(out(double), vane)
+    every, score = [], []
+    for side in (test("LESS_THAN", place, -0.2), test("GREATER_THAN", place, 0.2)):
+        every.append(stat("Sum", vane, side, "FACE"))
+        same = vec("LENGTH", stat("Sum", double, side, "FACE"))
+        score.append(num("SUBTRACT", every[-1], num("MULTIPLY", same, 0.98)))
+    # 羽が片側だけにあれば -1 か 1、どちらにもなければ 0。
+    tiny = num("MULTIPLY", num("MULTIPLY", length, length), 1e-8)
+    lean = num("SUBTRACT", score[1], score[0])
+    lean = num("DIVIDE", lean, num("ADD", num("ADD", *every), tiny))
+    # 羽で決まらなければ、とがった端を先とみなす。それでも決まらなければ、元の矢の原点に
+    # 近い端を筈とみなす。原点が真ん中なら、+X、+Y、+Z の側を先とみなす。
+    sharp = [
+        test("LESS_THAN", stat("Mean", reach, cap), num("MULTIPLY", length, 0.0025))
+        for cap in caps
+    ]
+    sharp = num("MULTIPLY", num("SUBTRACT", sharp[1], sharp[0]), 0.3)
     near = num("SUBTRACT", vec("LENGTH", ends[1]), vec("LENGTH", ends[0]))
-    near = num("MULTIPLY", near, num("MULTIPLY", length, 1e-9))
-    turned = both("XOR", test("GREATER_THAN", lean, near), given["先と筈を入れ替える"])
+    near = num("MULTIPLY", num("DIVIDE", near, length), 1e-3)
+    plus = num("SIGN", vec("DOT_PRODUCT", axis, (1.0, 1.0, 1.0)))
+    hint = num("ADD", num("ADD", sharp, near), num("MULTIPLY", plus, 1e-5))
+    turned = both("XOR", test("GREATER_THAN", lean, hint), given["先と筈を入れ替える"])
     end = choose(turned, *ends)
     ahead = choose(turned, axis, scale(axis, -1.0))
     # 矢の先を +X に向けて、弦の掛かる所を原点へ運ぶ。元の矢で上を向いた羽が上に来る。
-    # 立てて作った矢では、正面（-Y）を向いた羽を上にする。
-    upright = out(node("ShaderNodeSeparateXYZ", ahead), "Z")
-    upright = test("GREATER_THAN", num("ABSOLUTE", upright), 0.9)
+    # 立てて作った矢では、正面（-Y）を向いた羽を上にする。寝かせて作った薄い板（矢の絵を
+    # 貼った板など）は、そのままでは正面から見えないので、上の面を正面へ向ける。
+    high = stat("Range", vec("DOT_PRODUCT", rel, lift))
+    broad = stat("Range", vec("DOT_PRODUCT", rel, flank))
+    card = test("LESS_THAN", high, num("MULTIPLY", broad, 0.03))
+    flank = choose(turned, flank, scale(flank, -1.0))
     aim = node(
         "FunctionNodeAxesToRotation",
         ahead,
-        choose(upright, (0.0, 0.0, 1.0), (0.0, -1.0, 0.0)),
+        choose(card, up, flank),
         primary_axis="X",
         secondary_axis="Z",
     )
@@ -222,4 +265,11 @@ def nocking(depth):
         ("INFO", "部品に分かれた矢は調整の欄で選びます"),
     ):
         node("GeometryNodeWarning", lost, text, warning_type=kind)
+    # ノードエディターで開いたときに読めるよう、計算の順に左から右へ並べる。
+    column, rows = {}, {}
+    for n in g.nodes:
+        before = [column[k.from_node.name] for s in n.inputs for k in s.links]
+        column[n.name] = c = max(before, default=-1) + 1
+        rows[c] = rows.get(c, 0) + 1
+        n.location = (c * 220.0, rows[c] * -340.0)
     return g
