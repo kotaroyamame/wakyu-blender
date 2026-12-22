@@ -14,6 +14,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import itertools
 
+from wakyu import SIZES, Wakyu
 from wakyu.coefficients import compress
 
 if not bpy.app.background or bpy.data.filepath:
@@ -27,10 +28,10 @@ if (
     hashlib.sha256(src.read_bytes()).hexdigest()
     != "b2592509a088e836414d511a68c55eb01b5349eaab800f19feaa4bbcf007d537"
 ):
-    raise ValueError("データがv1.0.0と一致しません")
+    raise ValueError("wakyu-data.npz が配布したものと一致しません")
 scratch = tempfile.TemporaryDirectory(prefix="wakyu-")
 folder = Path(scratch.name)
-for kind in ("v22", "kyudo233"):
+for kind in SIZES:
     compress(src, kind, folder / (kind + ".npz"))
 bpy.ops.wm.read_factory_settings(use_empty=True)
 s = bpy.context.scene
@@ -94,15 +95,14 @@ def drive(f, ob, x, y):
     f.update()
 
 
-def preview(col, xyz, new):
-    # アセットブラウザーに原稿と同じ輪郭を収める。正面の張り顔と既定の引き尺。
+def preview(col, xyz, tone):
+    # アセットブラウザーに原稿と同じ輪郭を収める。正面の張り顔とフルドロー。
     n = 256
     pic = np.full((n, n, 4), [0.939, 0.926, 0.889, 1.0], dtype="f")
-    tone = [0.026, 0.36, 0.32] if new else [0.58, 0.17, 0.068]
-    pic[12:16, 18:238, :3] = tone
+    pic[7:11, 18:238, :3] = tone
 
     def trace(pts, color, radius, x0):
-        points = pts[:, [0, 2]] * 101.0 + [x0, 100.0]
+        points = pts[:, [0, 2]] * 101.0 + [x0, 99.0]
         for a, b in itertools.pairwise(points):
             p = np.minimum(a, b)
             q = np.maximum(a, b)
@@ -119,7 +119,7 @@ def preview(col, xyz, new):
             panel = pic[lower:upper, left:right, :3]
             panel += (color - panel) * shade
 
-    for j, (data, left) in enumerate(zip(xyz, [78.0, 191.0])):
+    for j, (data, left) in enumerate(zip(xyz, [58.0, 210.0])):
         cord = data[17304:].reshape(31, 12, 3).mean(1)
         rod = data[:17304].reshape(721, 24, 3).mean(1)
         trace(cord, [0.19, 0.17, 0.14], 0.95, left)
@@ -132,10 +132,11 @@ def preview(col, xyz, new):
     p.is_image_custom = True
 
 
-def make(kind, name, loc, default):
-    isnew = kind == "kyudo233"
+def make(kind, x0, tone):
+    size = SIZES[kind]
+    name = f"和弓 {size.label} {size.length / 10:.0f}cm"
     with np.load(folder / (kind + ".npz")) as z:
-        x = z["samples"] * 0.1
+        x = z["samples"] / 10.0
         v = z["base"] * 0.001
         delta = z["basis"] * 0.001
         wt = z["weights"]
@@ -151,22 +152,18 @@ def make(kind, name, loc, default):
     mesh.update()
     bow = bpy.data.objects.new(name, mesh)
     col.objects.link(bow)
-    bow.location = loc
-    bow[key] = float(default)
+    bow.location = (x0, 0, 0)
+    bow[key] = float(x.min())
     bow.id_properties_ui(key).update(
         min=float(x.min()),
         max=float(x.max()),
         soft_min=float(x.min()),
         soft_max=float(x.max()),
-        default=float(default),
+        default=float(x.min()),
         precision=2,
         step=10.0,
-        description="握りから矢筈まで、矢の方向に沿った距離。単位はcm。"
-        + (
-            "張り顔 19.4、打起し 22.4、大三の試案 53.0。"
-            if isnew
-            else "張り顔 14.3、中間 56.5、引き絞り 98.7。"
-        ),
+        description="握りの弦側の面から矢筈まで、矢の方向に沿った距離。単位はcm。"
+        f"張り顔 {x.min():.1f}、フルドロー {x.max():.1f}。",
     )
     bow.property_overridable_library_set('["' + key + '"]', True)
     for tag, ii in [
@@ -199,15 +196,12 @@ def make(kind, name, loc, default):
     col.asset_mark()
     col.asset_data.description = (
         "握り原点。弓を選択しオブジェクトのカスタムプロパティ「引き尺_cm」を変更。"
-        + ("弓材と上下の弦の長さを保持。" if isnew else "V22の元の3形状を再生。")
+        f"弓の長さ {size.length / 10:.0f} cm（弓の曲線に沿って測る）、"
+        f"張り顔 {x.min():.1f} cm、フルドロー {x.max():.1f} cm。"
     )
-    for tag in ["和弓", "弓道", "日本の弓", kind]:
+    for tag in ["和弓", "弓道", "日本の弓", size.label]:
         col.asset_data.tags.new(tag)
-    preview(
-        col,
-        [v, v + np.einsum("i,ijk->jk", wt[np.argmin(abs(x - default))], delta)],
-        isnew,
-    )
+    preview(col, [v, v + np.einsum("i,ijk->jk", wt[-1], delta)], tone)
     print(
         name,
         len(mesh.vertices),
@@ -220,15 +214,16 @@ def make(kind, name, loc, default):
     return bow
 
 
-a = make("kyudo233", "和弓 233cm", (0.45, 0, 0), 53.0)
-b = make("v22", "和弓 223cm V22", (-0.39, 0, 0), 56.5)
+# 左から短い順。フルドローまで引いても隣の弓に重ならない間隔で置く。
+tones = ([0.026, 0.36, 0.32], [0.58, 0.17, 0.068], [0.11, 0.17, 0.42])
+bows = [make(kind, x0, t) for kind, x0, t in zip(SIZES, (-1.2, 0.0, 1.2), tones)]
 for o in bpy.context.view_layer.objects:
     o.select_set(False)
-a.select_set(True)
-bpy.context.view_layer.objects.active = a
+bows[0].select_set(True)
+bpy.context.view_layer.objects.active = bows[0]
 s.frame_set(1)
 bpy.context.view_layer.update()
-# 開いた時に両方を正面から確認できるようにする。人形や外部スクリプトを含めない。
+# 開いた時に三本を正面から確認できるようにする。人形や外部スクリプトを含めない。
 for screen in bpy.data.screens:
     for area in screen.areas:
         sp = area.spaces.active
@@ -244,15 +239,25 @@ for screen in bpy.data.screens:
             sp.shading.background_color = (0.79, 0.79, 0.75)
             sp.overlay.show_overlays = False
             sp.region_3d.view_perspective = "ORTHO"
-            sp.region_3d.view_location = (-0.191, 0, 0.316)
+            sp.region_3d.view_location = (-0.39, 0, 0.32)
             sp.region_3d.view_distance = 2.70
             sp.region_3d.view_rotation = Quaternion((0.70710678, 0.70710678, 0, 0))
 info = bpy.data.texts.new("使い方.txt")
-info.write("""和弓ライブラリ v1
-右が現代弓道の233cm、左が元のV22。どちらも握りの位置が原点。
+table = "\n".join(
+    f"{z.label}　弓の長さ {z.length / 10:.0f}　張り顔 {z.brace / 10:.1f}　"
+    f"フルドロー {z.full / 10:.1f}"
+    for z in SIZES.values()
+)
+face = Wakyu(data=src).face / 10
+info.write(f"""和弓ライブラリ v2
+左から並寸、二寸伸び、四寸伸び。どれも握りの位置が原点。寸法の単位は cm。
+{table}
+
+弓の長さは、末弭の先から本弭の先まで、弓の曲線に沿って測った値です。
+張り顔とフルドローは、握りの弦側の面から弦までの距離です。原点からは {face:.2f} を足します。
+
 弓身を選択し、オブジェクトプロパティのいちばん下にあるカスタムプロパティを開きます。
 引き尺_cm の数字をドラッグ、または数値を入力してください。キーフレームも設定できます。
-233cm は張り顔19.4、打起し22.4、大三の試案53.0。V22は14.3、56.5、98.7。
 他のシーンに持ち込むときはファイル → アペンド → このファイル → Collection → 必要な弓を選択。
 筈・末弭・本弭の空オブジェクトが追従します。弓身を移動・回転して配置してください。
 弦を引く設定は弓身の引き尺だけです。個別のシェイプキーを編集する必要はありません。
@@ -260,7 +265,7 @@ info.write("""和弓ライブラリ v1
 """)
 info.use_fake_user = True
 bpy.context.preferences.filepaths.save_version = 0
-assert len(s.objects) == 8
+assert len(s.objects) == 12
 scratch.cleanup()
 bpy.ops.wm.save_as_mainfile(
     filepath=str(out.absolute()), compress=True, check_existing=True

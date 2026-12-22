@@ -10,9 +10,7 @@ from .profile import Wakyu
 
 def compress(data, kind, output):
     bow = Wakyu(kind, data)
-    samples = (
-        np.array([143.0, 565.0, 987.0]) if kind == "v22" else np.arange(194.0, 988.0)
-    )
+    samples = np.arange(bow.minimum, bow.maximum + 0.5)
     base = bow.evaluate(bow.minimum).mesh
     # 元絵の全頂点について、残差の最大点をもとに独立成分を選ぶ。
     x = np.empty((len(samples), base.size), dtype="d")
@@ -21,11 +19,8 @@ def compress(data, kind, output):
         p = bow.evaluate(d)
         x[i] = (p.mesh - base).ravel()
         markers.append(np.stack([p.nock, p.top, p.bottom]))
-        if kind == "kyudo233":
-            assert np.max(abs(p.cords - bow.lengths)) < 0.000001
-            assert (
-                np.max(abs(norm(np.diff(p.arc, axis=0), axis=1) - bow.ds)) < 0.0000001
-            )
+        assert np.max(abs(p.cords - bow.lengths)) < 0.000001
+        assert np.max(abs(norm(np.diff(p.arc, axis=0), axis=1) - bow.ds)) < 0.0000001
     modes = []
     values = []
     for _ in range(40):

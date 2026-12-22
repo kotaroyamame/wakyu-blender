@@ -1,67 +1,105 @@
-"""Blenderを起動せず、2種類のプロファイルを検査する。"""
+"""Blenderを起動せず、3種類の弓の寸法と引いたときの形を検査する。"""
 
 import unittest
 
 import numpy as np
 from numpy.linalg import norm
 
-from wakyu import Wakyu, gauge
-from wakyu.profile import pins
+from wakyu import Wakyu, gauge, metrics
+from wakyu.profile import DATA, pins, spine
+
+# 弓の長さ、張り顔、フルドロー。計算に使う値とは別に、ここにも書いて照合する。
+SPEC = {
+    "namisun": (2210.0, 150.0, 850.0),
+    "nisun_nobi": (2270.0, 155.0, 900.0),
+    "yonsun_nobi": (2330.0, 160.0, 950.0),
+}
+
+
+def tape(line):
+    """曲線にメジャーを沿わせた長さ。"""
+    return norm(np.diff(line, axis=0), axis=1).sum()
 
 
 class TestWakyu(unittest.TestCase):
-    def test_marks_and_lengths(self):
-        model = Wakyu()
-        previous = None
-        for d in np.arange(194.0, 988.0, 1.0):
-            p = model.evaluate(d)
-            self.assertTrue(np.isfinite(p.mesh).all())
-            self.assertEqual(p.mesh.shape, (17676, 3))
-            q = pins(p.mesh)
-            np.testing.assert_allclose(
-                q[[0, 15, 30]], [p.top, p.nock, p.bottom], atol=0.00001
-            )
-            np.testing.assert_allclose(p.arc[[1, 719]], q[[0, 30]], atol=0.00001)
-            np.testing.assert_allclose(p.arc[460], np.zeros(3), atol=0.00001)
-            np.testing.assert_allclose(np.diff(q[:16], n=2, axis=0), 0.0, atol=0.00001)
-            np.testing.assert_allclose(np.diff(q[15:], n=2, axis=0), 0.0, atol=0.00001)
-            np.testing.assert_allclose(
-                norm(np.diff(p.arc, axis=0), axis=1), model.ds, rtol=0, atol=0.00001
-            )
-            np.testing.assert_allclose(p.cords, model.lengths, rtol=0, atol=0.00001)
-            self.assertAlmostEqual(model.ds.sum(), 2330.0, places=5)
-            self.assertAlmostEqual(-p.nock[0], d, places=5)
-            if d >= 224.0:
-                if previous is not None:
-                    self.assertLess(p.top[0], previous.top[0])
-                    self.assertLess(p.bottom[0], previous.bottom[0])
-                    self.assertGreater(gauge(p.arc)[0], gauge(previous.arc)[0])
-                previous = p
+    def test_dimensions(self):
+        for kind, (length, brace, full) in SPEC.items():
+            with self.subTest(kind):
+                bow = Wakyu(kind)
+                self.assertEqual((bow.minimum, bow.maximum), (brace, full))
+                strung, drawn = bow.evaluate(brace), bow.evaluate(full)
+                for p in (strung, drawn):
+                    self.assertAlmostEqual(tape(p.arc), length, places=5)
+                # 張り顔では弦がまっすぐで、矢に直角。
+                q = pins(strung.mesh)
+                np.testing.assert_allclose(q[:, 0], q[15, 0], atol=0.00001)
+                np.testing.assert_allclose(strung.cords.sum(), tape(q), atol=0.00001)
+                # 握りの中央の断面で、弦側の面から弦まで。
+                face = strung.mesh.reshape(-1, 3)[460 * 24 : 461 * 24, 0].min()
+                self.assertAlmostEqual(face - q[15, 0], brace, delta=0.05)
+                # フルドローも同じ面の位置から測る。
+                self.assertAlmostEqual(face - drawn.nock[0], full, delta=0.05)
 
-    def test_control(self):
-        b = Wakyu()
-        start = b.pull(0.0)
-        np.testing.assert_allclose(
-            [start.top[0], start.bottom[0]], -194.0, atol=0.00001
-        )
-        p = b.pull(30.0)
-        np.testing.assert_allclose(p.mesh, b.start, rtol=0, atol=0.00001)
-        np.testing.assert_allclose(p.top[:2], p.bottom[:2], atol=0.00001)
-        self.assertAlmostEqual(p.top[0] - p.nock[0], 30.0, places=5)
-        self.assertAlmostEqual(gauge(b.evaluate(530.0).arc)[0], 53.47, places=2)
-        for x in (193.9, 987.1, np.nan, np.inf):
-            with self.assertRaises(ValueError):
-                b.evaluate(x)
+    def test_shape_over_the_draw(self):
+        for kind, (length, brace, full) in SPEC.items():
+            with self.subTest(kind):
+                bow = Wakyu(kind)
+                previous = None
+                for d in np.arange(brace, full + 0.5):
+                    p = bow.evaluate(d)
+                    self.assertTrue(np.isfinite(p.mesh).all())
+                    self.assertEqual(p.mesh.shape, (17676, 3))
+                    q = pins(p.mesh)
+                    np.testing.assert_allclose(
+                        q[[0, 15, 30]], [p.top, p.nock, p.bottom], atol=0.00001
+                    )
+                    np.testing.assert_allclose(
+                        p.arc[[1, 719]], q[[0, 30]], atol=0.00001
+                    )
+                    np.testing.assert_allclose(p.arc[460], np.zeros(3), atol=0.00001)
+                    for side in (q[:16], q[15:]):
+                        np.testing.assert_allclose(
+                            np.diff(side, n=2, axis=0), 0.0, atol=0.00001
+                        )
+                    # 弓身の各区間と、上下それぞれの弦は伸び縮みしない。
+                    np.testing.assert_allclose(
+                        norm(np.diff(p.arc, axis=0), axis=1), bow.ds, atol=0.00001
+                    )
+                    np.testing.assert_allclose(p.cords, bow.lengths, atol=0.00001)
+                    self.assertAlmostEqual(tape(p.arc), length, places=5)
+                    self.assertAlmostEqual(-p.nock[0], d + bow.face, places=5)
+                    if previous is not None:
+                        # 引くほど弭が弦側へ寄り、弓が前へ張り出す。途中で飛ばない。
+                        self.assertLess(p.top[0], previous.top[0])
+                        self.assertLess(p.bottom[0], previous.bottom[0])
+                        self.assertGreater(gauge(p.arc)[0], gauge(previous.arc)[0])
+                        step = norm(p.mesh - previous.mesh, axis=1).max()
+                        self.assertLess(step, 1.001)
+                    previous = p
 
     def test_illustration(self):
-        b = Wakyu("v22")
-        for i, d in enumerate((143.0, 565.0, 987.0)):
-            np.testing.assert_array_equal(b.evaluate(d).mesh, b.src[i])
-        np.testing.assert_allclose(
-            b.evaluate(354.0).mesh, (b.src[0] + b.src[1]) / 2.0, atol=0.000001
-        )
-        with self.assertRaises(ValueError):
-            Wakyu("other")
+        # 作画見本の「引き絞り」は、弓の長さと弦をそろえると並寸のフルドローに近い。
+        with np.load(DATA, allow_pickle=False) as z:
+            sketch = spine(z["reference"][2])
+        bow = Wakyu("namisun")
+        arc = bow.evaluate(bow.maximum).arc
+        rms, worst = metrics(arc, sketch * (bow.size.length / tape(sketch)))
+        self.assertLess(rms, 10.0)
+        self.assertLess(worst, 20.0)
+
+    def test_control(self):
+        for kind, (_, brace, full) in SPEC.items():
+            with self.subTest(kind):
+                bow = Wakyu(kind)
+                np.testing.assert_array_equal(
+                    bow.pull(30.0).mesh, bow.evaluate(brace + 30.0).mesh
+                )
+                for x in (brace - 0.1, full + 0.1, np.nan, np.inf):
+                    with self.assertRaises(ValueError):
+                        bow.evaluate(x)
+        for kind in ("v22", "kyudo233", "other"):
+            with self.assertRaises(ValueError):
+                Wakyu(kind)
 
 
 if __name__ == "__main__":

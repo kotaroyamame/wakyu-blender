@@ -1,4 +1,4 @@
-"""和弓の作画用形状。時刻や人形の姿勢への依存なし。NumPyだけで動く。"""
+"""和弓の作画用形状。時刻や人形の姿勢への依存なし。NumPyだけで動く。単位はmm。"""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,6 +7,25 @@ import numpy as np
 from numpy.linalg import norm
 
 DATA = Path(__file__).resolve().parents[1] / "wakyu-data.npz"
+GRIP = 460  # 握りの中央の断面。ここの中心が原点
+TIPS = [1, 719]  # 弦を掛ける断面。上が末弭、下が本弭
+
+
+@dataclass(frozen=True)
+class Size:
+    """弓の種類ごとの寸法。張り顔とフルドローは、握りの弦側の面から弦まで。"""
+
+    label: str
+    length: float  # 弓の長さ。末弭の先から本弭の先まで、弓の曲線に沿って測る
+    brace: float  # 張り顔
+    full: float  # フルドロー
+
+
+SIZES = {
+    "namisun": Size("並寸", 2210.0, 150.0, 850.0),
+    "nisun_nobi": Size("二寸伸び", 2270.0, 155.0, 900.0),
+    "yonsun_nobi": Size("四寸伸び", 2330.0, 160.0, 950.0),
+}
 
 
 def unit(a):
@@ -45,7 +64,6 @@ class Pose:
     nock: np.ndarray
     top: np.ndarray
     bottom: np.ndarray
-    stop: object
     draw: float
 
     @property
@@ -53,132 +71,108 @@ class Pose:
         return spine(self.mesh)
 
     @property
-    def low(self):
-        t = self.bottom - self.nock
-        return float(np.arctan2(t[0], -t[2]))
-
-    @property
     def cords(self):
         return norm(np.stack([self.top, self.bottom]) - self.nock, axis=1)
 
 
 class Wakyu:
-    """v22 は旧原画のキーを忠実に再生。kyudo233 は弓身と上下の弦の長さを固定する。"""
+    """弓身と上下の弦の長さを変えずに、作画見本の曲がり方で引く。"""
 
-    def __init__(self, kind="kyudo233", data=DATA):
-        if kind not in ("v22", "kyudo233"):
-            raise ValueError("弓の種類は v22 または kyudo233")
-        self.kind = kind
-        self.minimum = 143.0 if kind == "v22" else 194.0
-        self.maximum = 987.0
+    def __init__(self, kind="namisun", data=DATA):
+        if kind not in SIZES:
+            raise ValueError("弓の種類は " + "、".join(SIZES))
         if not Path(data).is_file():
             raise FileNotFoundError("リリースの wakyu-data.npz を配置してください")
+        self.kind = kind
+        self.size = SIZES[kind]
+        self.minimum = self.size.brace
+        self.maximum = self.size.full
         with np.load(data, allow_pickle=False) as z:
             assert int(z["version"]) == 1
-            self.src = z["reference"]
-            self.start = z["wood"]
-            self.lengths = z["upper_lower"]
-            self.stop0 = z["stop"]
+            start = z["wood"]
+            sketches = [spine(z["reference"][i]) for i in (0, 2)]
             self.n0 = z["arrow_local"][:3, 3]
-            self.height = np.polynomial.Chebyshev(z["height"], domain=[224.0, 530.0])
-        self.draws = np.array([143.0, 565.0, 987.0])
-        self.refs = np.stack([spine(g) for g in self.src])
-        self.rod = self.start[:17304].reshape(721, 24, 3)
-        self.wire = self.start[17304:].reshape(31, 12, 3)
-        c = spine(self.start)
-        self.p = pins(self.start)
+        c = spine(start)
+        self.p = pins(start)
         self.a0 = rays(c)
-        self.cross = self.rod - c[:, None]
-        self.twine = self.wire - self.p[:, None]
+        self.cross = start[:17304].reshape(721, 24, 3) - c[:, None]
+        self.twine = start[17304:].reshape(31, 12, 3) - self.p[:, None]
+        # 種類によって変えるのは弓の長さだけ。断面と、弦が弓の右を通る量は共通。
         d = np.diff(c, axis=0)
-        self.ds = norm(d, axis=1)
+        ds = norm(d, axis=1)
+        self.ds = ds * (self.size.length / ds.sum())
         self.dy = d[:, 1]
-        self.ds2 = norm(d[:, [0, 2]], axis=1)
-        # 各断面の対応を、握りから弭への弧長に合わせる。弓の面外方向の形は保持。
-        self.groups = [slice(0, 460), slice(460, 720)]
-        self.s = [walk(self.ds[g]) for g in self.groups]
-        self.a1 = self.reference(224.0)[0]
-        z = abs((c[1:, 2] + c[:-1, 2]) * 0.5)
-        t = np.clip((z - 85.0) / 740.0, 0.0, 1.0)
-        self.w = (t * t * (3.0 - 2.0 * t))[:, None] * np.c_[
-            np.arange(720) < 460, np.arange(720) >= 460
-        ]
-        self.r0 = self.w * self.a0[:, None]
-
-    def keys(self, d):
-        i = int(d > 565.0)
-        return i, (d - self.draws[i]) / 422.0
-
-    def reference(self, d):
-        i, u = self.keys(d)
-        g = self.refs[i] * (1 - u) + u * self.refs[i + 1]
-        a = rays(g)
-        ds = norm(np.diff(g, axis=0), axis=1)
-        slopes = np.concatenate(
-            [np.interp(s, walk(ds[t]), a[t]) for s, t in zip(self.s, self.groups)]
+        self.ds2 = np.sqrt(self.ds**2 - self.dy**2)
+        # 引き尺の0。張り顔で、握りの中央の弦側の面がある位置。引いても動かさない。
+        a = self.a0[GRIP - 1 : GRIP + 1].mean()
+        self.face = -np.min(self.cross[GRIP] @ [np.cos(a), 0.0, -np.sin(a)])
+        # 見本の「引かない」から「引き絞り」までに、接線が各区間でどれだけ回るか。
+        self.rest, drawn = map(self.trace, sketches)
+        # 上下の弓は曲がる量を別々に決め、握りの上下24cmのあいだで滑らかにつなぐ。
+        s = np.cumsum(self.ds) - 0.5 * self.ds
+        s = self.ds[:GRIP].sum() - s
+        t = np.clip((abs(s) - 40.0) / 200.0, 0.0, 1.0)
+        upper = 0.5 + 0.5 * np.sign(s) * t * t * (3.0 - 2.0 * t)
+        self.bend = np.c_[upper, 1.0 - upper] * (drawn - self.rest)[:, None]
+        # 張り顔。上下の弭を同じ鉛直線に置き、弦と矢を直角にする。弦の長さが決まる。
+        n = self.point(self.minimum)
+        self.strung, angle = self.solve(
+            np.zeros(2), lambda q: (q[:, 0] - n[0], np.array([[1.0, 0.0, 0.0]] * 2))
         )
-        return slopes, g * (2330.0 / ds.sum())
+        self.lengths = norm(self.centers(angle)[TIPS] - n, axis=1)
+
+    def trace(self, arc):
+        """見本の接線を、握りから弭までの弧長の比で各区間に対応させる。"""
+        a = rays(arc)
+        ds = norm(np.diff(arc, axis=0), axis=1)
+        limbs = (slice(0, GRIP), slice(GRIP, 720))
+        return np.concatenate(
+            [np.interp(walk(self.ds[g]), walk(ds[g]), a[g]) for g in limbs]
+        )
 
     def centers(self, angle):
         delta = np.c_[-self.ds2 * np.sin(angle), self.dy, -self.ds2 * np.cos(angle)]
         q = np.vstack([np.zeros(3), delta.cumsum(axis=0)])
-        return q - q[460]
+        return q - q[GRIP]
 
     def point(self, d):
-        if d <= 530.0:
-            h = self.height(d)
-        else:
-            # 打起しから大三までの受け面の傾きを、残りの引きで滑らかに水平へ戻す。
-            h = self.height(530.0) + self.height.deriv()(530.0) * 60.0 * (
-                1.0 - np.exp(-(d - 530.0) / 60.0)
-            )
-        return np.r_[-d, self.n0[1], h]
+        """筈の位置。矢は水平のまま、握りのすぐ上をまっすぐ引かれる。"""
+        return np.r_[-(d + self.face), self.n0[1:]]
 
-    def slopes(self, d, n):
-        # 打起しの初期形を維持し、引き尺53cmまでに立体見本の接線に合流する。
-        target, _ = self.reference(d)
-        u = np.clip((d - 224.0) / 306.0, 0.0, 1.0)
-        s = min(1.0, u * 3.0)
-        desired = target + (1.0 - u * s * (2.0 - s)) * (1.0 - u**4) * (
-            self.a0 - self.a1
-        )
-        if d < 224.0:
-            desired = self.a0
-        # 1区間ずつ弧長を保持して積分。弦の上下にそれぞれ残る差をニュートン法で解消。
-        # 張り顔からの3cmだけは、先に決めた鉛直の弦の基準位置を使う。
-        pair = np.array([1, 719])
-        basis = self.w if d >= 224.0 else np.column_stack([self.w, self.r0])
-        angle = desired.copy()
-        for i in range(10):
-            q = self.centers(angle)[pair]
-            delta = q - n
-            gaps = norm(delta, axis=1)
-            error = gaps - self.lengths
-            if d < 224.0:
-                error = np.r_[error, q[:, 0] + 194.0]
-            if np.max(abs(error)) < 1.0e-8:
-                return angle
-            deriv = np.stack(
-                [-self.ds2 * np.cos(angle), self.ds2 * np.sin(angle)], axis=1
+    def solve(self, amount, compare):
+        """上下の弓の曲がる量を、弭の位置についての2つの差が消えるまで直す。"""
+        for _ in range(20):
+            angle = self.rest + self.bend @ amount
+            error, normal = compare(self.centers(angle)[TIPS])
+            if np.max(abs(error)) < 1.0e-9:
+                return amount, angle
+            # 1区間が回ると、そこから先の弭がどちらへ動くか。弧長は変わらない。
+            sweep = np.stack(
+                [-self.ds2 * np.cos(angle), 0.0 * angle, self.ds2 * np.sin(angle)]
             )
             jac = np.stack(
-                [-deriv[1:460].T @ basis[1:460], deriv[460:719].T @ basis[460:719]]
+                [
+                    -sweep[:, 1:GRIP] @ self.bend[1:GRIP],
+                    sweep[:, GRIP:719] @ self.bend[GRIP:719],
+                ]
             )
-            mat = np.einsum("ij,ijk->ik", delta[:, [0, 2]] / gaps[:, None], jac)
-            if d < 224.0:
-                mat = np.vstack([mat, jac[:, 0]])
-            angle -= basis @ np.linalg.solve(mat, error)
-        raise ArithmeticError(("弦長の収束を確認", d, error))
+            mat = np.einsum("ij,ijk->ik", normal, jac)
+            amount = amount - np.linalg.solve(mat, error)
+        raise ArithmeticError(("弓の形の収束を確認", self.kind, error))
+
+    def slopes(self, d, n):
+        def stretch(q):
+            delta = q - n
+            gaps = norm(delta, axis=1)
+            return gaps - self.lengths, delta / gaps[:, None]
+
+        u = (d - self.minimum) / (self.maximum - self.minimum)
+        return self.solve(self.strung + u, stretch)[1]
 
     def evaluate(self, draw_mm):
         d = float(draw_mm)
         if not self.minimum <= d <= self.maximum:
             raise ValueError(f"引き尺の範囲 {self.minimum}〜{self.maximum} mm")
-        if self.kind == "v22":
-            i, u = self.keys(d)
-            mesh = self.src[i] * (1.0 - u) + self.src[i + 1] * u
-            top, n, bottom = pins(mesh)[[0, 15, 30]]
-            return Pose(mesh, n, top, bottom, None, d)
         n = self.point(d)
         a = self.slopes(d, n)
         q = self.centers(a)
@@ -192,7 +186,7 @@ class Wakyu:
         shaft[:, :, 0] = x * c + z * s
         shaft[:, :, 2] = z * c - x * s
         shaft += q[:, None]
-        top, bottom = q[[1, 719]]
+        top, bottom = q[TIPS]
         up = turn(self.p[0] - self.n0, top - n)
         down = turn(self.p[-1] - self.n0, bottom - n)
         centers = np.vstack((np.linspace(top, n, 16), np.linspace(n, bottom, 16)[1:]))
@@ -200,11 +194,8 @@ class Wakyu:
         string[:15] = self.twine[:15] @ up.T
         string[16:] = self.twine[16:] @ down.T
         string += centers[:, None]
-        stop = self.stop0.copy()
-        stop[:3, :3] = up @ self.stop0[:3, :3]
-        stop[:3, 3] = n + up @ (self.stop0[:3, 3] - self.n0)
         mesh = np.vstack((shaft.reshape(-1, 3), string.reshape(-1, 3)))
-        return Pose(mesh, n, top, bottom, stop, d)
+        return Pose(mesh, n, top, bottom, d)
 
     def pull(self, extra_mm):
         """張り顔から余分に引く量を使うときの入口。"""
