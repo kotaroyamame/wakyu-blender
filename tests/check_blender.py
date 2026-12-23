@@ -211,11 +211,19 @@ def aim(o, b):
         setdraw(o, d)
         seat = choose(o, 矢=None)
         compare(seated, True)
-        # 見本の矢は、弓にも弦にも当たらない。
+        # 見本の矢は、弓にも弦にも当たらない。張り顔では羽が握りの横に来るので、羽は除く。
         v = shape(o)
+        vanes = [i for i, p in enumerate(ya.PAINTS) if p[0].startswith("羽")]
+        beside = vanes if d == b.minimum else []
         trees = [
-            BVHTree.FromPolygons(p.tolist(), [tuple(f.vertices) for f in m.polygons])
-            for p, m in ((v, o.data), (nocked(o) + pins(v)[15], seat.data))
+            BVHTree.FromPolygons(
+                p.tolist(),
+                [tuple(f.vertices) for f in m.polygons if f.material_index not in skip],
+            )
+            for p, m, skip in (
+                (v, o.data, []),
+                (nocked(o) + pins(v)[15], seat.data, beside),
+            )
         ]
         assert not trees[0].overlap(trees[1]), (o.name, d)
         for vertices, faces in ((a.vertices, a.faces), (fork, fork_faces)):

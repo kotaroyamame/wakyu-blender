@@ -3,7 +3,9 @@
 import numpy as np
 
 LENGTH = 1020.0
-FLETCHING = (30.0, 160.0)  # 羽の始まりと終わり
+RADIUS = 4.5  # 箆の半径
+FLETCHING = (34.0, 178.8)  # 羽が箆に付く所の始まりと終わり
+RIDGE = 16.0  # 羽山。箆の表面から羽の縁まで
 DEPTH = 4.0  # 筈の端から弦の中心まで
 GROOVE = 4.7  # 筈の溝の幅
 # 部分の名前、色（リニア）、粗さ
@@ -59,12 +61,28 @@ class Arrow:
         )
 
 
+def vane():
+    """羽の輪郭。箆に付く所の x、縁の x、縁の半径。
+
+    高さは筈側から中ほどまでほぼ同じで、先のほうは丸く箆に収まる。
+    羽枝は筈のほうへ寝ているので、筈側の端は斜めにとがる。
+    """
+    start, stop = FLETCHING
+    t = np.array(
+        [0.0, 0.16, 0.30, 0.44, 0.58, 0.70, 0.79, 0.86, 0.91, 0.95, 0.98, 1.0]
+    )
+    drop = 0.045 * (2 * t - 0.92) ** 2 + 0.015 * (1 - t) ** 10 + 0.92 * t**13
+    high = RIDGE * (1 - drop)
+    root = start + (stop - start) * t
+    return root, root - (0.83 + 0.27 * t) * high, RADIUS + high
+
+
 def sample():
     a = Arrow()
-    a.tube([(21.0, 4.5), (LENGTH - 20.0, 4.5)], "箆")
+    a.tube([(21.0, RADIUS), (LENGTH - 20.0, RADIUS)], "箆")
     a.tube([(12.5, 5.0), (21.5, 5.0)], "糸")
-    a.tube([(24.0, 4.9), (33.0, 4.9)], "糸")
-    a.tube([(148.0, 4.9), (164.0, 4.9)], "糸")
+    a.tube([(24.0, 4.9), (FLETCHING[0], 4.9)], "糸")
+    a.tube([(FLETCHING[1] - 1.0, 4.9), (FLETCHING[1] + 16.0, 4.9)], "糸")
     head = [(-20.5, 4.8), (-9.0, 4.8), (-3.0, 3.4), (0.0, 1.0)]
     a.tube([(LENGTH + x, r) for x, r in head], "矢尻")
     # 筈。溝は縦で、幅は弦よりわずかに広い。底は、引いたときに折れる弦に沿わせて傾ける。
@@ -80,22 +98,17 @@ def sample():
         y, z = core[:, 0], core[:, 1] * side
         a.add([np.c_[x, y, z] for x in (6.4 + 0.8 * abs(z), np.full(7, 13.0))], "筈")
     # 羽は三枚。上が走り羽。
-    start, stop = FLETCHING
-    x = (
-        np.array([0.0, 0.06, 0.26, 0.40, 0.60, 0.72, 0.86, 1.0]) * (stop - start)
-        + start
-    )
-    top = np.array([6.0, 20.0, 18.6, 17.4, 15.4, 13.6, 10.2, 5.0])
+    root, edge, high = vane()
     for angle in np.deg2rad([90.0, 210.0, 330.0]):
         out = np.array([0.0, np.cos(angle), np.sin(angle)])
         across = 0.4 * np.array([0.0, -np.sin(angle), np.cos(angle)])
         rings = [
             [
-                [q, 0, 0] + r * out + s * across
-                for r, s in ((3.5, -1), (3.5, 1), (h, 1), (h, -1))
+                [x, 0, 0] + r * out + side * across
+                for x, r, side in ((p, 3.5, -1), (p, 3.5, 1), (q, h, 1), (q, h, -1))
             ]
-            for q, h in zip(x, top)
+            for p, q, h in zip(root, edge, high)
         ]
-        for i in range(len(x) - 1):
-            a.add(rings[i : i + 2], "羽の斑" if i in (2, 4) else "羽")
+        for i in range(len(rings) - 1):
+            a.add(rings[i : i + 2], "羽の斑" if i in (1, 3) else "羽")
     return a

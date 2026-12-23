@@ -4,7 +4,7 @@
 
 ## 再構築
 
-リポジトリの v2.1.0 を開き、[形状データ](https://github.com/kotaroyamame/wakyu-blender/releases/download/v2.1.0/wakyu-data.npz) をリポジトリ直下に配置します。形状データの中身は v1.0.0 と同じです。[SHA256SUMS.txt](https://github.com/kotaroyamame/wakyu-blender/releases/download/v2.1.0/SHA256SUMS.txt) に配布物のチェックサムがあります。`build.py` も入力の SHA-256 を検査します。構築し直した `.blend` は、中身が同じでもチェックサムは一致しません。次の検査で確かめます。
+リポジトリの v2.1.1 を開き、[形状データ](https://github.com/kotaroyamame/wakyu-blender/releases/download/v2.1.1/wakyu-data.npz) をリポジトリ直下に配置します。形状データの中身は v1.0.0 と同じです。[SHA256SUMS.txt](https://github.com/kotaroyamame/wakyu-blender/releases/download/v2.1.1/SHA256SUMS.txt) に配布物のチェックサムがあります。`build.py` も入力の SHA-256 を検査します。構築し直した `.blend` は、中身が同じでもチェックサムは一致しません。次の検査で確かめます。
 
 Blender 5.1.2 のコマンドラインから、空のバックグラウンドプロセスで実行します。`blender` は実行ファイルの場所に読み替えます。macOS では `/Applications/Blender.app/Contents/MacOS/Blender` です。出力ファイルには未使用の名前を指定します。Blenderに付属するNumPyと標準ライブラリで構築できます。
 
@@ -13,7 +13,7 @@ blender --background --factory-startup --disable-autoexec --python-exit-code 1 -
 blender --background --factory-startup --disable-autoexec sample.blend --python-exit-code 1 --python tests/check_blender.py -- wakyu-data.npz verification.json
 ```
 
-検査は、まず表示中の頂点だけから弓の長さ、張り顔、フルドローを測り、指定の寸法と比べます。続いて全頂点と3つの空オブジェクトの位置を照合します。矢は、見本の矢が弓と弦に当たらないことを確かめたあと、向きや原点を変えた矢、雁股の付いた矢、羽のない棒を順につがえて、弦の頂点から求めた位置と比べます。さらに、空のシーンに4本の弓を読み込み、1本だけを50フレーム動かして独立性を確認します。検査用のシーンは保存しません。
+検査は、まず表示中の頂点だけから弓の長さ、張り顔、フルドローを測り、指定の寸法と比べます。続いて全頂点と3つの空オブジェクトの位置を照合します。矢は、見本の矢が弓と弦に当たらないこと（張り顔で握りの横に来る羽は除く）を確かめたあと、向きや原点を変えた矢、雁股の付いた矢、羽のない棒を順につがえて、弦の頂点から求めた位置と比べます。さらに、空のシーンに4本の弓を読み込み、1本だけを50フレーム動かして独立性を確認します。検査用のシーンは保存しません。
 
 ## 寸法を変える
 
@@ -70,7 +70,7 @@ python3 docs/diagram.py preview.svg
 
 見本の矢の形は [wakyu/arrow.py](../wakyu/arrow.py) にあります。
 
-### v2.1.0 の検査
+### v2.1.1 の検査
 
 | 検査内容 | 結果 |
 | --- | --- |

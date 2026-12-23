@@ -126,6 +126,13 @@ class TestArrow(unittest.TestCase):
         )
         self.assertGreater(volume, 0.0)
 
+    def test_vane(self):
+        # 羽山は箆の表面から測る。筈側の端は筈のほうへとがり、先のほうは箆に収まる。
+        root, edge, high = arrow.vane()
+        self.assertAlmostEqual(high.max() - arrow.RADIUS, arrow.RIDGE, delta=0.01)
+        self.assertLess(edge[0], root[0] - 10.0)
+        self.assertLess(high[-1] - arrow.RADIUS, 1.0)
+
     def test_fit(self):
         for kind, (_, brace, _) in SPEC.items():
             with self.subTest(kind):

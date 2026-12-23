@@ -23,6 +23,11 @@ def line(p, color, w):
     )
 
 
+def fill(p, color):
+    pts = " ".join(f"{x:.2f},{y:.2f}" for x, y in p)
+    svg.append(f'<polygon fill="{color}" points="{pts}"/>')
+
+
 def label(x, y, t, size, color="#16353d", font="sans-serif", where="start"):
     svg.append(
         f'<text x="{x}" y="{y}" font-size="{size}" font-family="{font}" fill="{color}" text-anchor="{where}">{t}</text>'
@@ -65,8 +70,12 @@ for j, (kind, size) in enumerate(SIZES.items()):
         if d == size.full:
             # 見本の矢。弓の手前を通る。
             tail = data.nock - [ya.DEPTH, 0.0, 0.0]
+            root, edge, high = ya.vane()
+            foot = np.c_[root, 0 * root, 0 * root][::-1]
+            for up in (1.0, -0.5):
+                rim = np.c_[edge, 0 * edge, up * high]
+                fill(screen(tail + np.vstack([rim, foot])), "#a89a7c")
             line(screen([tail, tail + [ya.LENGTH, 0.0, 0.0]]), "#6b4a2c", 2.0)
-            line(screen([tail + [x, 0.0, 0.0] for x in ya.FLETCHING]), "#a89a7c", 6.0)
         # 寸法線。握りの中央の高さで、弦側の面から筈の真下まで。
         (x0, y), (x1, _) = screen([[-b.face, 0.0, 0.0], [-b.face - d, 0.0, 0.0]])
         line([(x0, y), (x1, y)], "#c14620", 1.4)
