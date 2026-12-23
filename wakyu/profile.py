@@ -28,6 +28,29 @@ SIZES = {
 }
 
 
+# 弓の成り。末弭から本弭まで、弓の長さを10等分した所での傾き（度）。
+# 0は矢に直角。下へ行くほど弦から離れる所は負、弦に近づく所は正。
+# 弭の反り、張り出す鳥打ち、まっすぐに近い握りという、和弓に共通の成りを表す。特定の弓の写しではない。
+BRACED = (4, -10, -26, -20, -1, 7, 4, 0, 15, 26, 5)  # 張り顔
+DRAWN = (-23, -33, -42, -31, -6, 7, 13, 17, 37, 52, 34)  # 並寸のフルドロー
+
+
+def smooth(degrees, u):
+    """等間隔の傾きを、3次のBスプラインで滑らかにつなぐ。uは末弭が0、本弭が1。"""
+    v = np.radians(np.asarray(degrees, dtype="d"))
+    v = np.r_[2.0 * v[0] - v[1], v, 2.0 * v[-1] - v[-2]]
+    x = u * (len(degrees) - 1)
+    i = np.minimum(x.astype(int), len(degrees) - 2)
+    t = x - i
+    b = (
+        (1.0 - t) ** 3,
+        3.0 * t**3 - 6.0 * t**2 + 4.0,
+        -3.0 * t**3 + 3.0 * t**2 + 3.0 * t + 1.0,
+        t**3,
+    )
+    return sum(w * v[i + k] for k, w in enumerate(b)) / 6.0
+
+
 def unit(a):
     return a / norm(a)
 
@@ -76,7 +99,7 @@ class Pose:
 
 
 class Wakyu:
-    """弓身と上下の弦の長さを変えずに、作画見本の曲がり方で引く。"""
+    """弓身と上下の弦の長さを変えずに引く。"""
 
     def __init__(self, kind="namisun", data=DATA):
         if kind not in SIZES:
@@ -88,9 +111,8 @@ class Wakyu:
         self.minimum = self.size.brace
         self.maximum = self.size.full
         with np.load(data, allow_pickle=False) as z:
-            assert int(z["version"]) == 1
+            assert int(z["version"]) == 2
             start = z["wood"]
-            sketches = [spine(z["reference"][i]) for i in (0, 2)]
             self.n0 = z["arrow_local"][:3, 3]
         c = spine(start)
         self.p = pins(start)
@@ -106,8 +128,8 @@ class Wakyu:
         # 引き尺の0。張り顔で、握りの中央の弦側の面がある位置。引いても動かさない。
         a = self.a0[GRIP - 1 : GRIP + 1].mean()
         self.face = -np.min(self.cross[GRIP] @ [np.cos(a), 0.0, -np.sin(a)])
-        # 見本の「引かない」から「引き絞り」までに、接線が各区間でどれだけ回るか。
-        self.rest, drawn = map(self.trace, sketches)
+        # 張り顔から並寸のフルドローまでに、接線が各区間でどれだけ回るか。
+        self.rest, drawn = (smooth(a, walk(self.ds)) for a in (BRACED, DRAWN))
         # 上下の弓は曲がる量を別々に決め、握りの上下24cmのあいだで滑らかにつなぐ。
         s = np.cumsum(self.ds) - 0.5 * self.ds
         s = self.ds[:GRIP].sum() - s
@@ -120,15 +142,6 @@ class Wakyu:
             np.zeros(2), lambda q: (q[:, 0] - n[0], np.array([[1.0, 0.0, 0.0]] * 2))
         )
         self.lengths = norm(self.centers(angle)[TIPS] - n, axis=1)
-
-    def trace(self, arc):
-        """見本の接線を、握りから弭までの弧長の比で各区間に対応させる。"""
-        a = rays(arc)
-        ds = norm(np.diff(arc, axis=0), axis=1)
-        limbs = (slice(0, GRIP), slice(GRIP, 720))
-        return np.concatenate(
-            [np.interp(walk(self.ds[g]), walk(ds[g]), a[g]) for g in limbs]
-        )
 
     def centers(self, angle):
         delta = np.c_[-self.ds2 * np.sin(angle), self.dy, -self.ds2 * np.cos(angle)]
@@ -210,16 +223,3 @@ def gauge(x):
         float(angle(x[445] - x[475])),
         float(angle(x[1] - x[719])),
     ]
-
-
-def metrics(arc, ref):
-    # 握りから各弭への弧長の比を合わせ、各点の水平位置を比べる。
-    dx = []
-    for g in [slice(460, None, -1), slice(460, None)]:
-
-        def s(a):
-            v = np.r_[0.0, np.cumsum(norm(np.diff(a, axis=0), axis=1))]
-            return v / v[-1]
-
-        dx.extend(arc[g, 0] - np.interp(s(arc[g]), s(ref[g]), ref[g, 0]))
-    return [float(np.mean(np.array(dx) ** 2) ** 0.5), float(np.max(np.abs(dx)))]

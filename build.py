@@ -28,7 +28,7 @@ if out.exists() or out.is_symlink() or out.suffix != ".blend":
     raise ValueError("新しい .blend の保存先を指定してください")
 if (
     hashlib.sha256(src.read_bytes()).hexdigest()
-    != "b2592509a088e836414d511a68c55eb01b5349eaab800f19feaa4bbcf007d537"
+    != "4b382dfe29b5d51629b4bd1631024f880a92c3b97296732deb614855c8d5952b"
 ):
     raise ValueError("wakyu-data.npz が配布したものと一致しません")
 scratch = tempfile.TemporaryDirectory(prefix="wakyu-")

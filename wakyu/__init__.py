@@ -1,5 +1,5 @@
 """共通和弓。入力は握りの弦側の面から筈までの引き尺、単位はmm。Blender内で使うときは0.001倍する。"""
 
-from .profile import SIZES, Pose, Size, Wakyu, gauge, metrics
+from .profile import SIZES, Pose, Size, Wakyu, gauge
 
-__all__ = ["SIZES", "Pose", "Size", "Wakyu", "gauge", "metrics"]
+__all__ = ["SIZES", "Pose", "Size", "Wakyu", "gauge"]

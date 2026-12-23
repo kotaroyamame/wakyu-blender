@@ -6,8 +6,8 @@ from collections import Counter
 import numpy as np
 from numpy.linalg import norm
 
-from wakyu import Wakyu, arrow, gauge, metrics
-from wakyu.profile import DATA, pins, spine
+from wakyu import Wakyu, arrow, gauge
+from wakyu.profile import pins, rays
 
 # 弓の長さ、張り顔、フルドロー。計算に使う値とは別に、ここにも書いて照合する。
 SPEC = {
@@ -78,16 +78,19 @@ class TestWakyu(unittest.TestCase):
                         self.assertLess(step, 1.001)
                     previous = p
 
-    def test_illustration(self):
-        # 作画見本の「引き絞り」は、弓の長さと弦をそろえると並寸のフルドローに近い。
-        # 並寸の寸法を変えたときは、下の許容差も見直す。
-        with np.load(DATA, allow_pickle=False) as z:
-            sketch = spine(z["reference"][2])
-        bow = Wakyu("namisun")
-        arc = bow.evaluate(bow.maximum).arc
-        rms, worst = metrics(arc, sketch * (bow.size.length / tape(sketch)))
-        self.assertLess(rms, 10.0)
-        self.assertLess(worst, 20.0)
+    def test_nari(self):
+        # 和弓に共通の成り。弦からいちばん離れるのは握りより上の鳥打ちで、弭は弦に沿う。
+        for kind, (length, brace, _) in SPEC.items():
+            with self.subTest(kind):
+                p = Wakyu(kind).evaluate(brace)
+                depth = p.arc[:, 0] - p.nock[0]
+                peak = depth.argmax()
+                self.assertTrue(0.35 < peak / 720 < 0.5, peak)
+                self.assertTrue(1.15 < depth[peak] / depth[460] < 1.3)
+                self.assertLess(abs(depth[[1, 719]]).max(), 0.001)
+                # 張り顔に波打ちがない。傾きの増減が入れ替わるのは4か所だけ。
+                step = np.diff(rays(p.arc))
+                self.assertEqual(np.count_nonzero(np.diff(np.sign(step))), 4)
 
     def test_control(self):
         for kind, (_, brace, full) in SPEC.items():
