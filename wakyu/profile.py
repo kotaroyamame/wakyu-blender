@@ -17,20 +17,46 @@ BRACED = (4, -10, -26, -20, -1, 7, 4, 0, 15, 26, 5)  # 張り顔
 DRAWN = (-23, -33, -42, -31, -6, 7, 13, 17, 37, 52, 34)  # 並寸のフルドロー
 
 
+TIPS = [15, 705]  # 弦を掛ける断面。上が末弭、下が本弭
+RINGS = [13, 707]  # 弦輪を巻く断面。輪は斜めで、弦側が弦の端、的側がその先に掛かる
+KNOT = 7.0  # 弭の弦側の面から弦の中心まで（mm）。弦輪の結び目の厚み
+ASIDE = 1.1  # 弦と矢が弓の右を通る量の、形状データに対する比
+# 矢摺り節（握りのすぐ上の節）の厚みを7分（21.2mm）にする。戦で使われた弓は6分5厘以上あった
+# とされる。手本の弓は16.0mmと細いので、断面の比と先細りの比を変えずに全体を太くする。
+GROW = 21.2 / 16.0
+# 断面。手本の弓の寸法で、末弭からの割合、的側の幅、弦側の幅、厚み（mm）。四種類に共通。
+# 弦側が狭い、角の丸い台形。弦輪の近くで厚みが増し、その先は細い舌になる。
+SECTION = (
+    (0.0000, 6.5, 5.5, 5.5),
+    (0.0020, 9.0, 7.5, 7.5),
+    (0.0120, 11.5, 9.0, 9.0),
+    (0.0150, 20.5, 12.5, 12.5),
+    (0.0300, 21.0, 12.5, 13.0),
+    (0.0550, 20.0, 11.5, 12.0),
+    (0.1000, 21.5, 12.0, 12.5),
+    (0.2500, 23.0, 14.0, 15.0),
+    (0.5000, 23.0, 14.5, 16.0),
+    (0.6130, 23.0, 14.5, 16.0),
+    (0.6150, 25.0, 16.5, 17.0),
+    (0.6650, 25.0, 16.5, 17.0),
+    (0.6670, 23.0, 14.5, 16.0),
+    (0.9000, 23.0, 15.0, 15.5),
+    (0.9550, 23.5, 15.5, 14.0),
+    (0.9850, 24.5, 16.0, 16.0),
+    (0.9885, 12.0, 9.5, 10.5),
+    (0.9980, 9.0, 7.5, 8.0),
+    (1.0000, 6.5, 5.5, 5.5),
+)
+
+
 @dataclass(frozen=True)
 class Nari:
-    """弓の成り。張り顔とフルドローの傾きと、断面、弦の掛かり方。"""
+    """弓の成り。張り顔とフルドローの傾きと、塗り、弦の太さ。"""
 
     braced: tuple  # 張り顔の傾き（度）。末弭から本弭まで等間隔
     drawn: tuple  # フルドローの傾き（度）
-    tips: tuple = (1, 719)  # 弦を掛ける断面。上が末弭、下が本弭
-    rings: tuple = ()  # 弦輪を巻く断面。輪は斜めで、弦側が弦の端、的側がその先に掛かる
-    grow: float = 1.0  # 断面の表の幅と厚みを、比を変えずに全体に太くする倍率
-    section: tuple = ()  # 断面の表。空なら形状データの断面をそのまま使う
-    knot: float = 0.0  # 弭の弦側の面から弦の中心まで。弦輪の結び目の厚み
     bands: tuple = ()  # 塗り分け。末弭からの割合の始まりと終わり、色の名前
     cord: float = 1.0  # 弦の太さの、形状データに対する比
-    aside: float = 1.0  # 弦と矢が弓の右を通る量の、形状データに対する比
 
 
 # 古成。江戸時代前半のものと見られる弓から測った成り。
@@ -38,51 +64,21 @@ class Nari:
 KONARI = Nari(
     braced=(9, -22, -21, -8, -1, 2, 6, 3, 8, 23, 13),
     drawn=(-23, -39, -41, -19, -6, 6, 12, 19, 32, 54, 36),
-    tips=(15, 705),
-    rings=(13, 707),
-    # 手本の弓は戦のない江戸時代の細い弓なので、矢摺り節（握りのすぐ上の節）で
-    # 16.0mm の厚みが7分（21.2mm）になるまで、断面の比と先細りの比を変えずに太くする。
-    grow=21.2 / 16.0,
-    # 手本の弓の寸法。末弭からの割合、的側の幅、弦側の幅、厚み（mm）。
-    # 内側が狭い、角の丸い台形。弦輪の近くで厚みが増し、その先は細い舌になる。
-    section=(
-        (0.0000, 6.5, 5.5, 5.5),
-        (0.0020, 9.0, 7.5, 7.5),
-        (0.0120, 11.5, 9.0, 9.0),
-        (0.0150, 20.5, 12.5, 12.5),
-        (0.0300, 21.0, 12.5, 13.0),
-        (0.0550, 20.0, 11.5, 12.0),
-        (0.1000, 21.5, 12.0, 12.5),
-        (0.2500, 23.0, 14.0, 15.0),
-        (0.5000, 23.0, 14.5, 16.0),
-        (0.6130, 23.0, 14.5, 16.0),
-        (0.6150, 25.0, 16.5, 17.0),
-        (0.6650, 25.0, 16.5, 17.0),
-        (0.6670, 23.0, 14.5, 16.0),
-        (0.9000, 23.0, 15.0, 15.5),
-        (0.9550, 23.5, 15.5, 14.0),
-        (0.9850, 24.5, 16.0, 16.0),
-        (0.9885, 12.0, 9.5, 10.5),
-        (0.9980, 9.0, 7.5, 8.0),
-        (1.0000, 6.5, 5.5, 5.5),
-    ),
-    knot=7.0,
     cord=0.5,
     # 黒漆の地に籐の巻き。握りは革。末弭の弦輪は赤い布で巻き、弦は漆で黒い。
     bands=(
-        (0.052, 0.071, "籐の巻き"),
-        (0.195, 0.221, "籐の巻き"),
-        (0.249, 0.286, "籐の巻き"),
-        (0.340, 0.365, "籐の巻き"),
-        (0.420, 0.445, "籐の巻き"),
-        (0.500, 0.525, "籐の巻き"),
-        (0.579, 0.614, "籐の巻き"),
-        (0.614, 0.666, "革"),
-        (0.700, 0.723, "籐の巻き"),
-        (0.831, 0.855, "籐の巻き"),
-        (0.941, 0.958, "籐の巻き"),
+        (0.052, 0.071, "古い籐"),
+        (0.195, 0.221, "古い籐"),
+        (0.249, 0.286, "古い籐"),
+        (0.340, 0.365, "古い籐"),
+        (0.420, 0.445, "古い籐"),
+        (0.500, 0.525, "古い籐"),
+        (0.579, 0.614, "古い籐"),
+        (0.614, 0.666, "古い革"),
+        (0.700, 0.723, "古い籐"),
+        (0.831, 0.855, "古い籐"),
+        (0.941, 0.958, "古い籐"),
     ),
-    aside=1.1,
 )
 
 
@@ -179,7 +175,6 @@ class Wakyu:
         self.kind = kind
         self.size = SIZES[kind]
         nari = self.size.nari
-        self.tips = list(nari.tips)
         self.minimum = self.size.brace
         self.maximum = self.size.full
         with np.load(data, allow_pickle=False) as z:
@@ -191,26 +186,22 @@ class Wakyu:
         self.a0 = rays(c)
         self.cross = start[:17304].reshape(721, 24, 3) - c[:, None]
         self.twine = start[17304:].reshape(31, 12, 3) - self.p[:, None]
-        # 現代の三種類で変えるのは弓の長さだけ。断面と、弦が弓の右を通る量は共通。
+        # 断面と、弦が弓の右を通る量は、どの種類も同じ。
         d = np.diff(c, axis=0)
         ds = norm(d, axis=1)
         self.ds = ds * (self.size.length / ds.sum())
-        self.dy = d[:, 1] * nari.aside
+        self.dy = d[:, 1] * ASIDE
         self.twine = self.twine * nari.cord
-        self.n0 = self.n0 * [1.0, nari.aside, 1.0]
-        # 弦の端は、弭の厚みの中心から弦側へどれだけ離れるか。断面の表がある弓では面に掛ける。
-        self.seat = np.zeros(2)
-        if nari.section:
-            self.cross = self.trapezoid(nari)
-            self.seat = 0.5 * self.thick[self.tips] + nari.knot
+        self.n0 = self.n0 * [1.0, ASIDE, 1.0]
+        self.cross = self.trapezoid()
+        # 弦の端は、弭の厚みの中心から弦側へどれだけ離れるか。
+        self.seat = 0.5 * self.thick[TIPS] + KNOT
         self.ds2 = np.sqrt(self.ds**2 - self.dy**2)
         # 引き尺の0。張り顔で、握りの中央の弦側の面がある位置。引いても動かさない。
         a = self.a0[GRIP - 1 : GRIP + 1].mean()
         self.face = -np.min(self.cross[GRIP] @ [np.cos(a), 0.0, -np.sin(a)])
         # 張り顔から並寸のフルドローまでに、接線が各区間でどれだけ回るか。
-        self.rest, drawn = (
-            smooth(a, walk(self.ds)) for a in (nari.braced, nari.drawn)
-        )
+        self.rest, drawn = (smooth(a, walk(self.ds)) for a in (nari.braced, nari.drawn))
         # 上下の弓は曲がる量を別々に決め、握りの上下24cmのあいだで滑らかにつなぐ。
         s = np.cumsum(self.ds) - 0.5 * self.ds
         s = self.ds[:GRIP].sum() - s
@@ -224,12 +215,12 @@ class Wakyu:
         )
         self.lengths = norm(self.ends(angle) - n, axis=1)
 
-    def trapezoid(self, nari):
+    def trapezoid(self):
         """的側が広く、弦側が狭い、角の丸い台形の断面。頂点の並びは形状データと同じ。"""
-        at, outer, inner, self.thick = np.array(nari.section).T
+        at, outer, inner, self.thick = np.array(SECTION).T
         s = np.r_[0.0, np.cumsum(self.ds)] / self.ds.sum()
         outer, inner, self.thick = (
-            np.interp(s, at, a) * nari.grow for a in (outer, inner, self.thick)
+            np.interp(s, at, a) * GROW for a in (outer, inner, self.thick)
         )
         # 形状データの断面を、厚みと幅の向きの角度に直し、角の丸い四角に置き直す。
         a = np.r_[self.a0[0], (self.a0[:-1] + self.a0[1:]) * 0.5, self.a0[-1]]
@@ -252,11 +243,11 @@ class Wakyu:
         up = depth / (0.5 * self.thick[:, None])
         lean = np.zeros_like(depth)
         self.loop = np.zeros(721, dtype=bool)
-        for tip, ring in zip(self.tips, nari.rings, strict=True):
+        for tip, ring in zip(TIPS, RINGS):
             away = abs(np.arange(721) - ring)
             self.loop |= away < 2
             knot = (away < 2)[:, None] * np.maximum(-up, 0.0) ** 3
-            depth = depth - (nari.knot + 2.0) * knot
+            depth = depth - (KNOT + 2.0) * knot
             side = side * (1.0 - 0.5 * knot)
             t = np.clip(1.0 - away / 13.0, 0.0, 1.0)
             shift = (tip - ring) * self.ds.mean()
@@ -272,9 +263,9 @@ class Wakyu:
 
     def ends(self, angle):
         """上下の弦の端。"""
-        a = np.array([angle[i - 1 : i + 1].mean() for i in self.tips])
+        a = np.array([angle[i - 1 : i + 1].mean() for i in TIPS])
         out = np.stack([-np.cos(a), 0.0 * a, np.sin(a)], axis=1)
-        return self.centers(angle)[self.tips] + self.seat[:, None] * out
+        return self.centers(angle)[TIPS] + self.seat[:, None] * out
 
     def centers(self, angle):
         delta = np.c_[-self.ds2 * np.sin(angle), self.dy, -self.ds2 * np.cos(angle)]
@@ -296,19 +287,18 @@ class Wakyu:
             sweep = np.stack(
                 [-self.ds2 * np.cos(angle), 0.0 * angle, self.ds2 * np.sin(angle)]
             )
-            up, low = self.tips
+            up, low = TIPS
             jac = np.stack(
                 [
                     -sweep[:, up:GRIP] @ self.bend[up:GRIP],
                     sweep[:, GRIP:low] @ self.bend[GRIP:low],
                 ]
             )
-            if self.seat.any():
-                # 弦を面に掛ける弓では、弭の向きが変わると弦の端も動く。
-                for i, k in enumerate(self.tips):
-                    a, b = angle[k - 1 : k + 1].mean(), self.bend[k - 1 : k + 1].mean(0)
-                    out = np.array([np.sin(a), 0.0, np.cos(a)])
-                    jac[i] += self.seat[i] * out[:, None] * b
+            # 弦を面に掛ける弓では、弭の向きが変わると弦の端も動く。
+            for i, k in enumerate(TIPS):
+                a, b = angle[k - 1 : k + 1].mean(), self.bend[k - 1 : k + 1].mean(0)
+                out = np.array([np.sin(a), 0.0, np.cos(a)])
+                jac[i] += self.seat[i] * out[:, None] * b
             mat = np.einsum("ij,ijk->ik", normal, jac)
             amount = amount - np.linalg.solve(mat, error)
         raise ArithmeticError(("弓の形の収束を確認", self.kind, error))

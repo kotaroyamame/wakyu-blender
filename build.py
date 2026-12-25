@@ -15,9 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import itertools
 
 from nocking import NAME, nocking
+from patterns import PATTERN, patterns
 from wakyu import SIZES, Wakyu
 from wakyu import arrow as ya
 from wakyu.coefficients import compress
+from wakyu.gara import GARA, PAINTS, coat
 
 if not bpy.app.background or bpy.data.filepath:
     raise RuntimeError("新規のバックグラウンドプロセスで起動してください")
@@ -83,35 +85,30 @@ def paint(name, color, roughness):
 
 
 paints = [paint(f"和弓 {i + 1:02d}", c[:4], c[4]) for i, c in enumerate(colors)]
-# 古成の塗り。戦場で使う弦は漆を塗るので黒い。
-LACQUER = {
-    "黒漆": (0.010, 0.009, 0.010, 0.25),
-    "籐の巻き": (0.105, 0.032, 0.014, 0.40),
-    "革": (0.560, 0.350, 0.150, 0.80),
-    "赤い弦輪": (0.420, 0.012, 0.022, 0.75),
-    "漆の弦": (0.014, 0.011, 0.010, 0.35),
-}
-lacquer = [paint("古成 " + n, (*c[:3], 1.0), c[3]) for n, c in LACQUER.items()]
+slots = paints + [paint("柄 " + n, (*c[:3], 1.0), c[3]) for n, c in PAINTS.items()]
+number = {n: len(paints) + i for i, n in enumerate(PAINTS)}
 key = "引き尺_cm"
 
 
-def coat(bands, loop):
-    """弓身の面を、末弭からの割合で塗り分ける。帯の外は黒漆。弦は一色。"""
-    index = np.full_like(indexes, len(paints) + list(LACQUER).index("漆の弦"))
-    names = list(LACQUER)
+def original(bands, loop):
+    """柄を選ばないときの色。帯があれば黒漆の地に塗り分け、なければ形状データの色のまま。"""
+    index = np.full_like(indexes, number["漆の弦"]) if bands else indexes.copy()
     for i, p in enumerate(polys):
-        if max(p) < 17304:
-            at = (min(p) // 24 + 0.5) / 720
-            name = next((c for a, b, c in bands if a <= at < b), "黒漆")
-            if all(loop[k // 24] for k in p):
-                name = "赤い弦輪" if at < 0.5 else "漆の弦"
-            index[i] = len(paints) + names.index(name)
+        if max(p) >= 17304:
+            continue
+        at = (min(p) // 24 + 0.5) / 720
+        if all(loop[k // 24] for k in p):
+            red = number["赤い弦輪" if at < 0.5 else "漆の弦"]
+            index[i] = red if bands else indexes[-20]
+        elif bands:
+            index[i] = number[next((c for a, b, c in bands if a <= at < b), "黒漆")]
     return index
 
 
 sample = ya.sample()
 sample_paints = [paint("見本の矢 " + n, (*c, 1.0), r) for n, c, r in ya.PAINTS]
 nock = nocking(ya.DEPTH * 0.001)
+pattern = patterns(GARA)
 
 
 def example(name):
@@ -177,7 +174,7 @@ def preview(col, xyz, tone, bands):
         if bands:
             trace(rod[::3], [0.10, 0.09, 0.09], 2.2, left)
             for a, b, c in bands:
-                shown = np.array(LACQUER[c][:3]) ** 0.4545
+                shown = np.array(PAINTS[c][:3]) ** 0.4545
                 trace(rod[round(a * 720) : round(b * 720) + 1], shown, 2.2, left)
         else:
             trace(rod[::3], [0.23, 0.117, 0.04], 2.4, left)
@@ -209,10 +206,14 @@ def make(kind, x0, tone):
     mesh = bpy.data.meshes.new(name + "・弓身と弦")
     mesh.from_pydata(v.tolist(), [], polys)
     bands = size.nari.bands
-    for m in paints + (lacquer if bands else []):
+    for m in slots:
         mesh.materials.append(m)
-    index = coat(bands, Wakyu(kind, src).loop) if bands else indexes
-    mesh.polygons.foreach_set("material_index", index)
+    shape = Wakyu(kind, src)
+    mesh.polygons.foreach_set("material_index", original(bands, shape.loop))
+    for gara in GARA:
+        names = coat(gara, size.length, polys, shape.cross, shape.loop)
+        layer = mesh.attributes.new("柄 " + gara, "INT", "FACE")
+        layer.data.foreach_set("value", [number[n] for n in names])
     mesh.polygons.foreach_set("use_smooth", np.ones(len(polys), dtype=bool))
     mesh.update()
     bow = bpy.data.objects.new(name, mesh)
@@ -250,6 +251,9 @@ def make(kind, x0, tone):
         sh.slider_min = -1.1
         sh.slider_max = 1.1
         drive(sh.driver_add("value"), bow, x, wt[:, i])
+    m = bow.modifiers.new(PATTERN, "NODES")
+    m.node_group = pattern
+    m.show_group_selector = m.show_manage_panel = False
     for i, label in enumerate(["筈", "末弭", "本弭"]):
         o = bpy.data.objects.new(label + "｜" + name, None)
         o.empty_display_type = "PLAIN_AXES"
@@ -274,6 +278,7 @@ def make(kind, x0, tone):
     col.asset_data.description = (
         "握り原点。インポート方法を「アペンド」にして置き、"
         "弓を選択してカスタムプロパティ「引き尺_cm」を変更。"
+        "モディファイアー「弓の柄」で、白木、塗り弓、重籐などの柄に替えられる。"
         "つがえてある矢を選ぶと、モディファイアー「矢をつがえる」で好きな矢に替えられる。"
         f"弓の長さ {size.length / 10:.0f} cm（弓の曲線に沿って測る）、"
         f"張り顔 {x.min():.1f} cm、フルドロー {x.max():.1f} cm。"
@@ -333,17 +338,22 @@ table = "\n".join(
     f"フルドロー {z.full / 10:.1f}"
     for z in SIZES.values()
 )
-face, thin = (Wakyu(k, src).face / 10 for k in ("namisun", "konari_issun_zume"))
-info.write(f"""和弓ライブラリ v2.3
+face = Wakyu("namisun", src).face / 10
+info.write(f"""和弓ライブラリ v2.4
 左から並寸、二寸伸び、四寸伸び、古成 一寸詰め。どれも握りの位置が原点。寸法の単位は cm。
 {table}
 
 弓の長さは、末弭の先から本弭の先まで、弓の曲線に沿って測った値です。
 張り顔は、引いていないときの、握りの中央の弦側の面から弦までの距離です。
-フルドローと引き尺は、同じ所から筈まで、矢の方向に測ります。握りの中心からなら {face:.2f}（古成は {thin:.2f}）を足します。
+フルドローと引き尺は、同じ所から筈まで、矢の方向に測ります。握りの中心からなら {face:.2f} を足します。
 
 弓身を選択し、オブジェクトプロパティのいちばん下にあるカスタムプロパティを開きます。
 引き尺_cm の数字をドラッグ、または数値を入力してください。キーフレームも設定できます。
+
+弓の柄は、弓身を選択し、モディファイアープロパティ（青いスパナ）の「弓の柄」の「柄」で選びます。
+標準、白木、尺籐、塗り弓 黒、塗り弓 朱、重籐、相位弓があります。塗り、籐、握り革、弦の色が替わります。
+glTF に書き出すときは「モディファイアーを適用」にチェックを付けると、選んだ柄で出ます。
+FBX では、チェックを外すと引く動きが出て標準の色になり、付けたままだと柄だけが出ます。
 
 つがえてある矢は見本です。好きな矢に替えるときは、つがえてある矢を選び、
 モディファイアープロパティ（青いスパナ）の「矢をつがえる」の「矢」で、自分の矢を選びます。

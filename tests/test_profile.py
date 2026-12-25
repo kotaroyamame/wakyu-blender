@@ -2,12 +2,14 @@
 
 import unittest
 from collections import Counter
+from itertools import pairwise
 
 import numpy as np
 from numpy.linalg import norm
 
-from wakyu import Wakyu, arrow, gauge
-from wakyu.profile import pins, rays
+from wakyu import SIZES, Wakyu, arrow, gauge
+from wakyu.gara import GARA, HOLD, SHAKU, YAZURI, rattan
+from wakyu.profile import TIPS, pins, rays
 
 # 弓の長さ、張り顔、フルドロー。計算に使う値とは別に、ここにも書いて照合する。
 SPEC = {
@@ -57,7 +59,7 @@ class TestWakyu(unittest.TestCase):
                     )
                     # 弦の端は、弭の厚みの中心から決まった距離にある。
                     np.testing.assert_allclose(
-                        norm(p.arc[bow.tips] - q[[0, 30]], axis=1),
+                        norm(p.arc[TIPS] - q[[0, 30]], axis=1),
                         bow.seat,
                         atol=0.00001,
                     )
@@ -93,8 +95,7 @@ class TestWakyu(unittest.TestCase):
                 # 古成は握りの下がまっすぐなので、鳥打ちの張り出しが小さい。弦は弭の面に掛かる。
                 old = kind == "konari_issun_zume"
                 self.assertTrue((1.1 if old else 1.15) < depth[peak] / depth[460] < 1.3)
-                tips = abs(depth[Wakyu(kind).tips]).max()
-                self.assertLess(tips, 20.0 if old else 0.001)
+                self.assertLess(abs(depth[TIPS]).max(), 20.0)
                 # 張り顔に波打ちがない。傾きの増減が入れ替わるのは4か所だけ。
                 step = np.diff(rays(p.arc))
                 self.assertEqual(np.count_nonzero(np.diff(np.sign(step))), 4)
@@ -113,23 +114,55 @@ class TestWakyu(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Wakyu(kind)
 
-    def test_konari_section(self):
-        # 古成の断面は、弦側が的側より狭い。矢摺り節の厚みは7分。弦は弓身に当たらない。
-        bow = Wakyu("konari_issun_zume")
-        a = np.r_[bow.a0[0], (bow.a0[:-1] + bow.a0[1:]) / 2, bow.a0[-1]]
-        for i in (100, 200, 300, 400, 460, 550, 650):
-            depth = bow.cross[i] @ [np.cos(a[i]), 0.0, -np.sin(a[i])]
-            side = abs(bow.cross[i][:, 1])
-            t = np.ptp(depth) / 4
-            self.assertLess(side[depth < -t].max(), 0.85 * side[depth > t].max())
-        depth = bow.cross[432] @ [np.cos(a[432]), 0.0, -np.sin(a[432])]
-        self.assertAlmostEqual(np.ptp(depth), 7 * 100 / 33, delta=0.1)
-        for d in (150.0, 200.0, 400.0, 825.0):
-            p = bow.evaluate(d)
-            ring = p.mesh[:17304].reshape(721, 24, 3)[bow.tips[0] + 3 : bow.tips[1] - 2]
-            q = pins(p.mesh)
-            back = np.interp(ring[:, :, 2], q[::-1, 2], q[::-1, 0])
-            self.assertGreater((ring[:, :, 0] - back).min(), 2.0)
+    def test_section(self):
+        # 断面は、弦側が的側より狭い。矢摺り節の厚みは7分。弦は弓身に当たらない。
+        for kind, (_, brace, full) in SPEC.items():
+            with self.subTest(kind):
+                bow = Wakyu(kind)
+                a = np.r_[bow.a0[0], (bow.a0[:-1] + bow.a0[1:]) / 2, bow.a0[-1]]
+                for i in (100, 200, 300, 400, 460, 550, 650):
+                    depth = bow.cross[i] @ [np.cos(a[i]), 0.0, -np.sin(a[i])]
+                    side = abs(bow.cross[i][:, 1])
+                    t = np.ptp(depth) / 4
+                    self.assertLess(
+                        side[depth < -t].max(), 0.85 * side[depth > t].max()
+                    )
+                depth = bow.cross[432] @ [np.cos(a[432]), 0.0, -np.sin(a[432])]
+                self.assertAlmostEqual(np.ptp(depth), 7 * 100 / 33, delta=0.1)
+                for d in (brace, brace + 50.0, 400.0, full):
+                    p = bow.evaluate(d)
+                    ring = p.mesh[:17304].reshape(721, 24, 3)
+                    ring = ring[TIPS[0] + 3 : TIPS[1] - 2]
+                    q = pins(p.mesh)
+                    back = np.interp(ring[:, :, 2], q[::-1, 2], q[::-1, 0])
+                    self.assertGreater((ring[:, :, 0] - back).min(), 2.0)
+
+    def test_gara(self):
+        # 数の決まった籐。矢摺籐と弭のきわの籐は数に入れない。
+        for size in SIZES.values():
+            for gara in GARA:
+                with self.subTest((size.label, gara)):
+                    up, low, plain = rattan(gara, size.length)
+                    n = {"重籐": (36, 28), "相位弓": (22, 15)}.get(gara, (0, 0))
+                    self.assertEqual((len(up), len(low)), n)
+                    self.assertTrue(all(b < YAZURI[0] for _, b in up))
+                    self.assertTrue(all(a >= HOLD[1] for a, _ in low))
+                    every = sorted(up + low + plain)
+                    self.assertGreaterEqual(every[0][0], 0)
+                    self.assertLessEqual(every[-1][1], 720)
+                    for (_, end), (start, _) in pairwise(every):
+                        self.assertLessEqual(end, start)
+        # 相位弓の寄せ方。握りから数える。
+        up, low, _ = rattan("相位弓", 2210.0)
+        for rings, expected in ((up[::-1], [7, 3, 5, 7]), (low, [3, 5, 7])):
+            gaps = np.array([b[0] - a[1] for a, b in pairwise(rings)])
+            cut = np.flatnonzero(gaps > 10) + 1
+            self.assertEqual(np.diff(np.r_[0, cut, len(rings)]).tolist(), expected)
+        # 尺籐は、握りのすぐ上から一尺。
+        for size in SIZES.values():
+            a, b = max(rattan("尺籐", size.length)[2], key=lambda r: r[1] - r[0])
+            self.assertEqual(b, HOLD[0])
+            self.assertAlmostEqual((b - a) * size.length / 720, SHAKU, delta=2.0)
 
 
 class TestArrow(unittest.TestCase):

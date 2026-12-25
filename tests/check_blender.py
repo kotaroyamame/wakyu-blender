@@ -1,4 +1,4 @@
-"""保存したBlender部品を読み直し、寸法、引き尺の連動、矢、アペンド、複数配置、キーフレームを照合。"""
+"""保存したBlender部品を読み直し、寸法、引き尺の連動、矢、柄、アペンド、複数配置、キーフレームを照合。"""
 
 import json
 import sys
@@ -15,6 +15,7 @@ from mathutils.bvhtree import BVHTree
 
 from wakyu import Wakyu
 from wakyu import arrow as ya
+from wakyu.gara import GARA, PAINTS
 from wakyu.profile import pins, spine
 
 if not bpy.app.background or not bpy.data.filepath:
@@ -51,13 +52,17 @@ with np.load(data, allow_pickle=False) as z:
 # ソリッド表示の色も、EEVEE や Cycles で写る色も、形状データの色と同じ。
 wood = [m for m in bpy.data.materials if m.name.startswith("和弓")]
 assert len(wood) == len(colors)
-lacquer = [m for m in bpy.data.materials if m.name.startswith("古成")]
-assert len(lacquer) == 5
+lacquer = [m for m in bpy.data.materials if m.name.startswith("柄 ")]
+assert len(lacquer) == len(PAINTS)
 assert len(bpy.data.materials) == len(colors) + len(lacquer) + len(ya.PAINTS)
 # 古成の弦は、端から端まで漆の黒。
 mesh = s.objects[spec["konari_issun_zume"][0]].data
-cord = {mesh.materials[p.material_index] for p in mesh.polygons if p.vertices[0] >= 17304}
-assert [m.name for m in cord] == ["古成 漆の弦"] and max(cord.pop().diffuse_color[:3]) < 0.02
+cord = {
+    mesh.materials[p.material_index] for p in mesh.polygons if p.vertices[0] >= 17304
+}
+assert [m.name for m in cord] == ["柄 漆の弦"] and max(
+    cord.pop().diffuse_color[:3]
+) < 0.02
 for m, color in zip(wood, colors):
     shader = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     for shown in (m.diffuse_color, shader.inputs["Base Color"].default_value):
@@ -287,9 +292,66 @@ def aim(o, b):
     got = nocked(o)
     assert norm(got - seated[order], axis=1).max() < 0.005
     choose(o, 部品に分かれた矢=None)
-    assert not o.modifiers and len(shape(o)) == 17676
+    assert [m.name for m in o.modifiers] == ["弓の柄"] and len(shape(o)) == 17676
     print("矢の位置と向きのずれ", f"{worst:.5f} mm", flush=True)
     return worst
+
+
+def dress(o):
+    """柄を順に選び、表示中の面の色を末弭から本弭まで読んで、籐の数と地の色を確かめる。"""
+    m = o.modifiers["弓の柄"]
+    tree = m.node_group.interface.items_tree
+    field = next(i.identifier for i in tree if i.name == "柄")
+    items = m.id_properties_ui(field).as_dict()["items"]
+    number = {i[0]: i[4] for i in items}
+    assert list(number.items()) == [(n, i) for i, n in enumerate(["標準", *GARA])]
+    assert m[field] == 0
+    before = shape(o)
+
+    def rows():
+        dg = bpy.context.evaluated_depsgraph_get()
+        me = o.evaluated_get(dg).data
+        found = {}
+        for p in me.polygons:
+            v = p.vertices
+            name = me.materials[p.material_index].name.removeprefix("柄 ")
+            place = "弦" if v[0] >= 17304 else min(v) // 24
+            found.setdefault(place, set()).add(name)
+        cord = found.pop("弦")
+        return [found[i] for i in range(720)], cord
+
+    plain = rows()
+    counts = {"重籐": (36, 28), "相位弓": (22, 15)}
+    grounds = {
+        "塗り弓 黒": "黒漆",
+        "塗り弓 朱": "朱漆",
+        "重籐": "黒漆",
+        "相位弓": "黒漆",
+    }
+    for name, i in number.items():
+        m[field] = i
+        o.update_tag()
+        bpy.context.view_layer.update()
+        found, cord = rows()
+        np.testing.assert_array_equal(shape(o), before)
+        if i == 0:
+            continue
+        assert found != plain[0], name
+        ground = grounds.get(name, "白木の竹")
+        assert ground in set().union(*found[100:400]), name
+        assert cord == {"白い弦" if ground == "白木の竹" else "漆の弦"}, name
+        wound = ["籐" in f or "籐の巻き目" in f for f in found]
+        assert all(wound[417:443]) and not any(wound[443:479]), name
+        if name in counts:
+            # 矢摺籐、弭のきわ、握りのすぐ下は、数に入れない。
+            starts = np.flatnonzero(np.diff(np.r_[0, wound]) == 1)
+            up, low = (starts < 417).sum() - 1, (starts > 479).sum() - 1
+            assert (up, low) == counts[name], (name, up, low)
+    m[field] = 0
+    o.update_tag()
+    bpy.context.view_layer.update()
+    assert rows() == plain
+    print(o.name, "柄", len(number), "種", flush=True)
 
 
 bows = {k: Wakyu(k, data) for k in spec}
@@ -301,6 +363,7 @@ for k, b in bows.items():
     series = np.append(np.arange(b.minimum, b.maximum, 0.5), b.maximum)
     result[k].update(scan(o, b, series))
     result[k]["矢のずれ_mm"] = aim(o, b)
+    dress(o)
 
 
 def append(nm):
@@ -365,4 +428,4 @@ result["別シーンに追加した弓の数"] = len(kinds)
 result["独立駆動の確認コマ数"] = 50
 with output.open("x") as f:
     json.dump(result, f, ensure_ascii=False, indent=2)
-print("寸法・再読込・矢・別シーンへの追加・キーフレーム・複数本の独立駆動を確認")
+print("寸法・再読込・矢・柄・別シーンへの追加・キーフレーム・複数本の独立駆動を確認")
