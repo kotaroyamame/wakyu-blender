@@ -1,4 +1,4 @@
-"""Blenderを起動せず、3種類の弓の寸法と引いたときの形、見本の矢を検査する。"""
+"""Blenderを起動せず、4種類の弓の寸法と引いたときの形、見本の矢を検査する。"""
 
 import unittest
 from collections import Counter
@@ -14,6 +14,7 @@ SPEC = {
     "namisun": (2210.0, 150.0, 850.0),
     "nisun_nobi": (2270.0, 155.0, 900.0),
     "yonsun_nobi": (2330.0, 160.0, 950.0),
+    "konari_issun_zume": (2180.0, 150.0, 825.0),
 }
 
 
@@ -54,8 +55,11 @@ class TestWakyu(unittest.TestCase):
                     np.testing.assert_allclose(
                         q[[0, 15, 30]], [p.top, p.nock, p.bottom], atol=0.00001
                     )
+                    # 弦の端は、弭の厚みの中心から決まった距離にある。
                     np.testing.assert_allclose(
-                        p.arc[[1, 719]], q[[0, 30]], atol=0.00001
+                        norm(p.arc[bow.tips] - q[[0, 30]], axis=1),
+                        bow.seat,
+                        atol=0.00001,
                     )
                     np.testing.assert_allclose(p.arc[460], np.zeros(3), atol=0.00001)
                     for side in (q[:16], q[15:]):
@@ -86,8 +90,11 @@ class TestWakyu(unittest.TestCase):
                 depth = p.arc[:, 0] - p.nock[0]
                 peak = depth.argmax()
                 self.assertTrue(0.35 < peak / 720 < 0.5, peak)
-                self.assertTrue(1.15 < depth[peak] / depth[460] < 1.3)
-                self.assertLess(abs(depth[[1, 719]]).max(), 0.001)
+                # 古成は握りの下がまっすぐなので、鳥打ちの張り出しが小さい。弦は弭の面に掛かる。
+                old = kind == "konari_issun_zume"
+                self.assertTrue((1.1 if old else 1.15) < depth[peak] / depth[460] < 1.3)
+                tips = abs(depth[Wakyu(kind).tips]).max()
+                self.assertLess(tips, 20.0 if old else 0.001)
                 # 張り顔に波打ちがない。傾きの増減が入れ替わるのは4か所だけ。
                 step = np.diff(rays(p.arc))
                 self.assertEqual(np.count_nonzero(np.diff(np.sign(step))), 4)
@@ -105,6 +112,24 @@ class TestWakyu(unittest.TestCase):
         for kind in ("v22", "kyudo233", "other"):
             with self.assertRaises(ValueError):
                 Wakyu(kind)
+
+    def test_konari_section(self):
+        # 古成の断面は、弦側が的側より狭い。矢摺り節の厚みは7分。弦は弓身に当たらない。
+        bow = Wakyu("konari_issun_zume")
+        a = np.r_[bow.a0[0], (bow.a0[:-1] + bow.a0[1:]) / 2, bow.a0[-1]]
+        for i in (100, 200, 300, 400, 460, 550, 650):
+            depth = bow.cross[i] @ [np.cos(a[i]), 0.0, -np.sin(a[i])]
+            side = abs(bow.cross[i][:, 1])
+            t = np.ptp(depth) / 4
+            self.assertLess(side[depth < -t].max(), 0.85 * side[depth > t].max())
+        depth = bow.cross[432] @ [np.cos(a[432]), 0.0, -np.sin(a[432])]
+        self.assertAlmostEqual(np.ptp(depth), 7 * 100 / 33, delta=0.1)
+        for d in (150.0, 200.0, 400.0, 825.0):
+            p = bow.evaluate(d)
+            ring = p.mesh[:17304].reshape(721, 24, 3)[bow.tips[0] + 3 : bow.tips[1] - 2]
+            q = pins(p.mesh)
+            back = np.interp(ring[:, :, 2], q[::-1, 2], q[::-1, 0])
+            self.assertGreater((ring[:, :, 0] - back).min(), 2.0)
 
 
 class TestArrow(unittest.TestCase):

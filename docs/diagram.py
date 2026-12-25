@@ -10,9 +10,9 @@ from wakyu import SIZES, Wakyu
 from wakyu import arrow as ya
 
 svg = [
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 690" width="1140" height="690">',
-    "<title>和弓の三種類。張り顔とフルドローの輪郭</title>",
-    '<rect width="1140" height="690" rx="14" fill="#f6f3eb"/>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1493 690" width="1493" height="690">',
+    "<title>和弓の四種類。張り顔とフルドローの輪郭</title>",
+    '<rect width="1493" height="690" rx="14" fill="#f6f3eb"/>',
 ]
 
 
@@ -34,9 +34,9 @@ def label(x, y, t, size, color="#16353d", font="sans-serif", where="start"):
     )
 
 
-label(43, 52, "和弓   /   三種類", 28, font="serif")
-label(1095, 51, "WAKYU    ·    BLENDER     /     02", 16, "#31635d", where="end")
-line([(40, 76), (1100, 76)], "#c8d0c4", 1)
+label(43, 52, "和弓   /   四種類", 28, font="serif")
+label(1448, 51, "WAKYU    ·    BLENDER     /     02", 16, "#31635d", where="end")
+line([(40, 76), (1453, 76)], "#c8d0c4", 1)
 for j, (kind, size) in enumerate(SIZES.items()):
     b = Wakyu(kind)
     left = 40 + 353.3 * j
@@ -60,13 +60,19 @@ for j, (kind, size) in enumerate(SIZES.items()):
         spine = screen(data.arc)
         n = screen([data.top, data.nock, data.bottom])
         line(n, "#4c5d5d", 1.5)
-        line(spine[::2], "#502d1d", 5.75)
-        line(spine[::2], "#bd712e", 3.9)
-        line(spine[::2] + [1.0, 0.0], "#efb458", 1.1)
-        for i, k in [(14, 22), (58, 63), (417, 443), (657, 662), (698, 706)]:
-            line(spine[i:k], "#e0c387", 5.6)
-        for i, k in [(0, 6), (444, 477), (714, 721)]:
-            line(spine[i:k], "#155c59", 6.3)
+        if size.nari.bands:
+            line(spine[::2], "#1d1a19", 4.8)
+            for i, k, name_ in size.nari.bands:
+                part = spine[round(i * 720) : round(k * 720) + 1]
+                line(part, "#b98d4f" if name_ == "革" else "#7a3d22", 4.8)
+        else:
+            line(spine[::2], "#502d1d", 5.75)
+            line(spine[::2], "#bd712e", 3.9)
+            line(spine[::2] + [1.0, 0.0], "#efb458", 1.1)
+            for i, k in [(14, 22), (58, 63), (417, 443), (657, 662), (698, 706)]:
+                line(spine[i:k], "#e0c387", 5.6)
+            for i, k in [(0, 6), (444, 477), (714, 721)]:
+                line(spine[i:k], "#155c59", 6.3)
         if d == size.full:
             # 見本の矢。弓の手前を通る。
             tail = data.nock - [ya.DEPTH, 0.0, 0.0]

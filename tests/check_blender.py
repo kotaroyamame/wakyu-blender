@@ -26,10 +26,11 @@ spec = {
     "namisun": ("和弓 並寸 221cm", 221.0, 15.0, 85.0),
     "nisun_nobi": ("和弓 二寸伸び 227cm", 227.0, 15.5, 90.0),
     "yonsun_nobi": ("和弓 四寸伸び 233cm", 233.0, 16.0, 95.0),
+    "konari_issun_zume": ("和弓 古成 一寸詰め 218cm", 218.0, 15.0, 82.5),
 }
 s = bpy.context.scene
 key = "引き尺_cm"
-assert len(s.objects) == 15 and s.unit_settings.scale_length == 1.0
+assert len(s.objects) == 20 and s.unit_settings.scale_length == 1.0
 assert sorted(c.name for c in s.collection.children) == sorted(
     v[0] for v in spec.values()
 )
@@ -50,7 +51,13 @@ with np.load(data, allow_pickle=False) as z:
 # ソリッド表示の色も、EEVEE や Cycles で写る色も、形状データの色と同じ。
 wood = [m for m in bpy.data.materials if m.name.startswith("和弓")]
 assert len(wood) == len(colors)
-assert len(bpy.data.materials) == len(colors) + len(ya.PAINTS)
+lacquer = [m for m in bpy.data.materials if m.name.startswith("古成")]
+assert len(lacquer) == 5
+assert len(bpy.data.materials) == len(colors) + len(lacquer) + len(ya.PAINTS)
+# 古成の弦は、端から端まで漆の黒。
+mesh = s.objects[spec["konari_issun_zume"][0]].data
+cord = {mesh.materials[p.material_index] for p in mesh.polygons if p.vertices[0] >= 17304}
+assert [m.name for m in cord] == ["古成 漆の弦"] and max(cord.pop().diffuse_color[:3]) < 0.02
 for m, color in zip(wood, colors):
     shader = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     for shown in (m.diffuse_color, shader.inputs["Base Color"].default_value):
@@ -311,10 +318,10 @@ where = src + "/Collection/"
 bpy.ops.wm.append(directory=where, filename=spec["namisun"][0])
 assert len(bpy.context.scene.objects) == len(bpy.data.objects) == 5
 bpy.ops.wm.read_factory_settings(use_empty=True)
-kinds = ["namisun", "namisun", "nisun_nobi", "yonsun_nobi"]
-A, B, C, E = (append(spec[k][0]) for k in kinds)
+kinds = ["namisun", "namisun", "nisun_nobi", "yonsun_nobi", "konari_issun_zume"]
+A, B, C, E, F = (append(spec[k][0]) for k in kinds)
 assert A != B and A.data != B.data
-for ob, n in zip((A, B, C, E), kinds):
+for ob, n in zip((A, B, C, E, F), kinds):
     b = bows[n]
     ob.location = (0.5, -0.2, 0.9)
     ob.rotation_euler = (0.31, -0.48, 0.12)
@@ -331,11 +338,11 @@ ob = quarrel("短い矢", short, a.faces, Matrix.Rotation(2.5, 4, "Z"))
 for bow in (A, C):
     choose(bow, 矢=ob)
 arrows = [
-    (short if o in (A, C) else a.vertices) - [ya.DEPTH, 0, 0] for o in (A, B, C, E)
+    (short if o in (A, C) else a.vertices) - [ya.DEPTH, 0, 0] for o in (A, B, C, E, F)
 ]
-# 1本目だけを張り顔からフルドローまで動かし、ほかの3本は止めておく。
+# 1本目だけを張り顔からフルドローまで動かし、ほかの4本は止めておく。
 still = []
-for ob, n, u in zip((B, C, E), kinds[1:], (0.8, 0.5, 1.0)):
+for ob, n, u in zip((B, C, E, F), kinds[1:], (0.8, 0.5, 1.0, 0.6)):
     b = bows[n]
     still.append((ob, b.minimum + u * (b.maximum - b.minimum), b.face))
     setdraw(*still[-1][:2])
@@ -350,7 +357,7 @@ for f in range(1, 51):
     assert abs(pins(shape(A))[15, 0] + d + b.face) < 0.001
     for ob, fixed, face in still:
         assert abs(pins(shape(ob))[15, 0] + fixed + face) < 0.001
-    for ob, expected in zip((A, B, C, E), arrows):
+    for ob, expected in zip((A, B, C, E, F), arrows):
         assert norm(nocked(ob) - expected, axis=1).max() < 0.005
     if f in keys:
         assert abs(d - keys[f]) < 0.0001

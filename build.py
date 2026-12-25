@@ -83,7 +83,30 @@ def paint(name, color, roughness):
 
 
 paints = [paint(f"和弓 {i + 1:02d}", c[:4], c[4]) for i, c in enumerate(colors)]
+# 古成の塗り。戦場で使う弦は漆を塗るので黒い。
+LACQUER = {
+    "黒漆": (0.010, 0.009, 0.010, 0.25),
+    "籐の巻き": (0.105, 0.032, 0.014, 0.40),
+    "革": (0.560, 0.350, 0.150, 0.80),
+    "赤い弦輪": (0.420, 0.012, 0.022, 0.75),
+    "漆の弦": (0.014, 0.011, 0.010, 0.35),
+}
+lacquer = [paint("古成 " + n, (*c[:3], 1.0), c[3]) for n, c in LACQUER.items()]
 key = "引き尺_cm"
+
+
+def coat(bands, loop):
+    """弓身の面を、末弭からの割合で塗り分ける。帯の外は黒漆。弦は一色。"""
+    index = np.full_like(indexes, len(paints) + list(LACQUER).index("漆の弦"))
+    names = list(LACQUER)
+    for i, p in enumerate(polys):
+        if max(p) < 17304:
+            at = (min(p) // 24 + 0.5) / 720
+            name = next((c for a, b, c in bands if a <= at < b), "黒漆")
+            if all(loop[k // 24] for k in p):
+                name = "赤い弦輪" if at < 0.5 else "漆の弦"
+            index[i] = len(paints) + names.index(name)
+    return index
 
 
 sample = ya.sample()
@@ -123,7 +146,7 @@ def drive(f, ob, x, y):
     f.update()
 
 
-def preview(col, xyz, tone):
+def preview(col, xyz, tone, bands):
     # アセットブラウザーに原稿と同じ輪郭を収める。正面の張り顔とフルドロー。種類の色は下線だけ。
     n = 256
     pic = np.full((n, n, 4), [0.939, 0.926, 0.889, 1.0], dtype="f")
@@ -151,9 +174,17 @@ def preview(col, xyz, tone):
         cord = data[17304:].reshape(31, 12, 3).mean(1)
         rod = data[:17304].reshape(721, 24, 3).mean(1)
         trace(cord, [0.19, 0.17, 0.14], 0.95, left)
-        trace(rod[::3], [0.23, 0.117, 0.04], 2.4, left)
-        trace(rod[::3], [0.88, 0.507, 0.148] if j else [0.67, 0.53, 0.36], 1.33, left)
-        trace(rod[445:477], [0.21, 0.33, 0.30], 2.6, left)
+        if bands:
+            trace(rod[::3], [0.10, 0.09, 0.09], 2.2, left)
+            for a, b, c in bands:
+                shown = np.array(LACQUER[c][:3]) ** 0.4545
+                trace(rod[round(a * 720) : round(b * 720) + 1], shown, 2.2, left)
+        else:
+            trace(rod[::3], [0.23, 0.117, 0.04], 2.4, left)
+            trace(
+                rod[::3], [0.88, 0.507, 0.148] if j else [0.67, 0.53, 0.36], 1.33, left
+            )
+            trace(rod[445:477], [0.21, 0.33, 0.30], 2.6, left)
         shaft = np.array([[0.0, 0.0, 0.0], [ya.LENGTH * 0.001, 0.0, 0.0]])
         trace(cord[15] + shaft, [0.46, 0.27, 0.11], 0.9, left)
         vane = cord[15] + shaft[1] * np.array([ya.FLETCHING]).T / ya.LENGTH
@@ -177,9 +208,11 @@ def make(kind, x0, tone):
     s.collection.children.link(col)
     mesh = bpy.data.meshes.new(name + "・弓身と弦")
     mesh.from_pydata(v.tolist(), [], polys)
-    for m in paints:
+    bands = size.nari.bands
+    for m in paints + (lacquer if bands else []):
         mesh.materials.append(m)
-    mesh.polygons.foreach_set("material_index", indexes)
+    index = coat(bands, Wakyu(kind, src).loop) if bands else indexes
+    mesh.polygons.foreach_set("material_index", index)
     mesh.polygons.foreach_set("use_smooth", np.ones(len(polys), dtype=bool))
     mesh.update()
     bow = bpy.data.objects.new(name, mesh)
@@ -247,7 +280,7 @@ def make(kind, x0, tone):
     )
     for tag in ["和弓", "弓道", "日本の弓", size.label]:
         col.asset_data.tags.new(tag)
-    preview(col, [v, v + np.einsum("i,ijk->jk", wt[-1], delta)], tone)
+    preview(col, [v, v + np.einsum("i,ijk->jk", wt[-1], delta)], tone, bands)
     print(
         name,
         len(mesh.vertices),
@@ -260,16 +293,22 @@ def make(kind, x0, tone):
     return bow
 
 
-# 左から短い順。どの弓をどこまで引いても、隣の弓や矢に重ならない間隔で置く。
-tones = ([0.026, 0.36, 0.32], [0.58, 0.17, 0.068], [0.11, 0.17, 0.42])
-bows = [make(kind, x0, t) for kind, x0, t in zip(SIZES, (-1.85, 0.0, 1.85), tones)]
+# 左から並寸、二寸伸び、四寸伸び、古成。どの弓をどこまで引いても、隣の弓や矢に重ならない間隔で置く。
+tones = (
+    [0.026, 0.36, 0.32],
+    [0.58, 0.17, 0.068],
+    [0.11, 0.17, 0.42],
+    [0.05, 0.04, 0.04],
+)
+places = (-1.85, 0.0, 1.85, 3.70)
+bows = [make(kind, x0, t) for kind, x0, t in zip(SIZES, places, tones, strict=True)]
 for o in bpy.context.view_layer.objects:
     o.select_set(False)
 bows[0].select_set(True)
 bpy.context.view_layer.objects.active = bows[0]
 s.frame_set(1)
 bpy.context.view_layer.update()
-# 開いた時に三本を正面から確認できるようにする。人形や外部スクリプトを含めない。
+# 開いた時に四本を正面から確認できるようにする。人形や外部スクリプトを含めない。
 for screen in bpy.data.screens:
     for area in screen.areas:
         sp = area.spaces.active
@@ -285,8 +324,8 @@ for screen in bpy.data.screens:
             sp.shading.background_color = (0.79, 0.79, 0.75)
             sp.overlay.show_overlays = False
             sp.region_3d.view_perspective = "ORTHO"
-            sp.region_3d.view_location = (0.15, 0, 0.32)
-            sp.region_3d.view_distance = 4.2
+            sp.region_3d.view_location = (1.05, 0, 0.32)
+            sp.region_3d.view_distance = 5.8
             sp.region_3d.view_rotation = Quaternion((0.70710678, 0.70710678, 0, 0))
 info = bpy.data.texts.new("使い方.txt")
 table = "\n".join(
@@ -294,14 +333,14 @@ table = "\n".join(
     f"フルドロー {z.full / 10:.1f}"
     for z in SIZES.values()
 )
-face = Wakyu(data=src).face / 10
-info.write(f"""和弓ライブラリ v2.1
-左から並寸、二寸伸び、四寸伸び。どれも握りの位置が原点。寸法の単位は cm。
+face, thin = (Wakyu(k, src).face / 10 for k in ("namisun", "konari_issun_zume"))
+info.write(f"""和弓ライブラリ v2.3
+左から並寸、二寸伸び、四寸伸び、古成 一寸詰め。どれも握りの位置が原点。寸法の単位は cm。
 {table}
 
 弓の長さは、末弭の先から本弭の先まで、弓の曲線に沿って測った値です。
 張り顔は、引いていないときの、握りの中央の弦側の面から弦までの距離です。
-フルドローと引き尺は、同じ所から筈まで、矢の方向に測ります。握りの中心からなら {face:.2f} を足します。
+フルドローと引き尺は、同じ所から筈まで、矢の方向に測ります。握りの中心からなら {face:.2f}（古成は {thin:.2f}）を足します。
 
 弓身を選択し、オブジェクトプロパティのいちばん下にあるカスタムプロパティを開きます。
 引き尺_cm の数字をドラッグ、または数値を入力してください。キーフレームも設定できます。
@@ -319,7 +358,7 @@ info.write(f"""和弓ライブラリ v2.1
 """)
 info.use_fake_user = True
 bpy.context.preferences.filepaths.save_version = 0
-assert len(s.objects) == 15
+assert len(s.objects) == 20
 scratch.cleanup()
 bpy.ops.wm.save_as_mainfile(
     filepath=str(out.absolute()), compress=True, check_existing=True
