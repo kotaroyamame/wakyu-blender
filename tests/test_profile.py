@@ -8,7 +8,7 @@ import numpy as np
 from numpy.linalg import norm
 
 from wakyu import SIZES, Wakyu, arrow, gauge
-from wakyu.gara import GARA, HOLD, SHAKU, YAZURI, rattan
+from wakyu.gara import GARA, HOLD, NODES, SHAKU, YAZURI, coat, rattan
 from wakyu.profile import CORD, TIPS, WOOD, pins, rays
 from wakyu.spear import BLADE, NECK, PIN, ROWS, spear
 
@@ -227,11 +227,11 @@ class TestWakyu(unittest.TestCase):
 
     def test_gara(self):
         # 数の決まった籐。矢摺籐と弭のきわの籐は数に入れない。
-        pitch = {kind: Wakyu(kind).pitch for kind in SIZES}
+        bows = {kind: Wakyu(kind) for kind in SIZES}
         for kind in SIZES:
             for gara in GARA:
                 with self.subTest((kind, gara)):
-                    up, low, plain = rattan(gara, pitch[kind])
+                    up, low, plain = rattan(gara, bows[kind].marks)
                     n = {"重籐": (36, 28), "相位弓": (22, 15)}.get(gara, (0, 0))
                     self.assertEqual((len(up), len(low)), n)
                     self.assertTrue(all(b < YAZURI[0] for _, b in up))
@@ -242,17 +242,46 @@ class TestWakyu(unittest.TestCase):
                     for (_, end), (start, _) in pairwise(every):
                         self.assertLessEqual(end, start)
         # 相位弓の寄せ方。握りから数える。
-        up, low, _ = rattan("相位弓", pitch["namisun"])
+        up, low, _ = rattan("相位弓", bows["namisun"].marks)
         for rings, expected in ((up[::-1], [7, 3, 5, 7]), (low, [3, 5, 7])):
             gaps = np.array([b[0] - a[1] for a, b in pairwise(rings)])
             cut = np.flatnonzero(gaps > 10) + 1
             self.assertEqual(np.diff(np.r_[0, cut, len(rings)]).tolist(), expected)
-        # 尺籐は、握りのすぐ上から一尺。
-        for kind in SIZES:
-            a, b = max(rattan("尺籐", pitch[kind])[2], key=lambda r: r[1] - r[0])
-            self.assertEqual(b, HOLD[0])
-            long = Wakyu(kind).ds[a:b].sum()
-            self.assertAlmostEqual(long, SHAKU, delta=2.0)
+        # 尺籐は、本弭の先から一尺ごと。三尺の所だけは矢摺籐が目印になる。
+        for kind, bow in bows.items():
+            *rings, top = rattan("尺籐", bow.marks)[2]
+            self.assertEqual(top, YAZURI)
+            far = np.array([bow.ds[(a + b) // 2 :].sum() for a, b in rings])
+            far -= bow.ds[[(a + b) // 2 for a, b in rings]] / 2
+            want = SHAKU * np.array([1, 2, 4, 5, 6, 7])
+            np.testing.assert_allclose(far, want, atol=2.0, err_msg=kind)
+
+    def test_nodes(self):
+        # 竹の節は竹の面だけに出る。丸木弓にはなく、伏竹弓は的の側だけ。
+        for kind, sides in (("namisun", "的弦"), ("fusetake", "的"), ("maruki", "")):
+            bow = Wakyu(kind)
+            polys = [
+                [
+                    24 * i + j,
+                    24 * i + (j + 1) % 24,
+                    24 * i + 24 + (j + 1) % 24,
+                    24 * i + 24 + j,
+                ]
+                for i in range(720)
+                for j in range(24)
+            ]
+            body = bow.size.nari.body
+            names = coat("白木", bow.marks, polys, bow.cross, bow.loop, body)
+            found = {"的": set(), "弦": set()}
+            for p, name in zip(polys, names):
+                if name == "竹の節":
+                    i = p[0] // 24
+                    x = bow.cross[i][[k % 24 for k in p[:2]], 0].mean()
+                    found["的" if x > 0 else "弦"].add(i)
+            for side, rows in found.items():
+                # 矢摺節は握り革の下に隠れる。
+                want = {n for n in NODES[side] if not HOLD[0] <= n < HOLD[1]}
+                self.assertEqual(rows, want if side in sides else set(), kind)
 
 
 class TestArrow(unittest.TestCase):

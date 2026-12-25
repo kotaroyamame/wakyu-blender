@@ -351,6 +351,7 @@ def dress(o, kind):
     assert plain == shown
     counts = {"重籐": (36, 28), "相位弓": (22, 15)}
     grounds = {
+        "尺籐": "黒漆",
         "塗り弓 黒": "黒漆",
         "塗り弓 朱": "朱漆",
         "重籐": "黒漆",
@@ -372,6 +373,13 @@ def dress(o, kind):
         assert cord == {"漆の弦" if "漆" in ground else "白い弦"}, name
         wound = ["籐" in f or "籐の巻き目" in f for f in found]
         assert all(wound[417:443]) and not any(wound[443:479]), name
+        nodes = sum("竹の節" in f for f in found)
+        bamboo = {"maruki": 0, "maruki_hazuyari": 0, "fusetake": 7}.get(kind, 12)
+        assert nodes == (bamboo if name == "白木" else 0), (name, nodes)
+        if name == "尺籐":
+            # 矢摺籐のほかに、握りの上に4か所、下に2か所。
+            starts = np.flatnonzero(np.diff(np.r_[0, wound]) == 1)
+            assert ((starts < 417).sum(), (starts > 479).sum()) == (4, 2), starts
         if name in counts:
             # 矢摺籐、弭のきわ、握りのすぐ下は、数に入れない。
             starts = np.flatnonzero(np.diff(np.r_[0, wound]) == 1)

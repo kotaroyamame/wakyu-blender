@@ -9,7 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from wakyu import SIZES, Wakyu
 from wakyu import arrow as ya
-from wakyu.gara import GARA, HOLD, MARUKI, PAINTS, rattan
+from wakyu.gara import GARA, HOLD, MARUKI, NODES, PAINTS, rattan
 from wakyu.profile import CORD
 from wakyu.spear import ROWS
 
@@ -59,8 +59,14 @@ def dress(spine, bow, gara, width):
     line(spine, "#4a3626" if ground == "白木の竹" else shade(ground), width)
     if ground == "白木の竹":
         line(spine, shade(ground), width - 1.2)
+        for sign, rows in ((1, NODES["的"]), (-1, NODES["弦"])):
+            for i in rows:
+                # 横から見た図なので、節は的の側か弦の側の縁に短く描く。
+                d = spine[i + 1] - spine[i - 1]
+                side = np.array([-d[1], d[0]]) / np.hypot(*d) * -sign
+                line([spine[i], spine[i] + side * width / 2], shade("竹の節"), 1.6)
     line(spine[HOLD[0] : HOLD[1] + 1], shade(hold), width + 0.6)
-    up, low, plain = rattan(gara, bow.pitch)
+    up, low, plain = rattan(gara, bow.marks)
     for a, b in up + low + plain:
         # 端を丸めずに、籐の始まりと終わりを断面に合わせる。
         d = spine[b] - spine[a]

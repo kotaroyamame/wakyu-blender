@@ -126,10 +126,10 @@ def example(name):
     return mesh
 
 
-def runs(nari, pitch):
+def runs(nari, marks):
     """見出しの絵に使う、断面の番号の始まりと終わり、色の名前。"""
     if nari.gara:
-        row = paintwork(nari.gara, pitch, nari.body, ROWS if nari.spear else 0)[0]
+        row = paintwork(nari.gara, marks, nari.body, ROWS if nari.spear else 0)[0]
         cuts = [0, *(i for i in range(1, 720) if row[i] != row[i - 1]), 720]
         return [(a, b, row[a]) for a, b in itertools.pairwise(cuts)]
     marks = [(round(a * 720), round(b * 720), c) for a, b, c in nari.bands]
@@ -242,7 +242,7 @@ def make(kind, x0, tone):
         gara: [
             number[n]
             for n in coat(
-                gara, shape.pitch, polys, shape.cross, shape.loop, nari.body, iron
+                gara, shape.marks, polys, shape.cross, shape.loop, nari.body, iron
             )
         ]
         for gara in GARA
@@ -334,7 +334,7 @@ def make(kind, x0, tone):
         col,
         [v, v + np.einsum("i,ijk->jk", wt[-1], delta)],
         tone,
-        runs(nari, shape.pitch),
+        runs(nari, shape.marks),
     )
     print(
         name,
@@ -395,7 +395,7 @@ table = "\n".join(
 face, wood, bamboo = (
     Wakyu(k, src).face / 10 for k in ("namisun", "maruki", "fusetake")
 )
-info.write(f"""和弓ライブラリ v2.5
+info.write(f"""和弓ライブラリ v2.6
 左から並寸、二寸伸び、四寸伸び、古成 一寸詰め、丸木弓、丸木弓 弭槍、伏竹弓。どれも握りの位置が原点。寸法の単位は cm。
 {table}
 
@@ -410,6 +410,7 @@ info.write(f"""和弓ライブラリ v2.5
 弓の柄は、弓身を選択し、モディファイアープロパティ（青いスパナ）の「弓の柄」の「柄」で選びます。
 標準、白木、尺籐、塗り弓 黒、塗り弓 朱、重籐、相位弓があります。塗り、籐、握り革、弦の色が替わります。
 初めの柄は、丸木弓が尺籐、伏竹弓が重籐、ほかは標準です。弭槍の色は変わりません。
+尺籐は、漆塗りの弓に、弓の下の端から一尺（約30 cm）ごとに籐を巻いた柄です。
 glTF に書き出すときは「モディファイアーを適用」にチェックを付けると、選んだ柄で出ます。
 FBX では、チェックを外すと引く動きが出て標準の色になり、付けたままだと柄だけが出ます。
 

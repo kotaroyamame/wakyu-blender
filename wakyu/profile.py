@@ -324,11 +324,10 @@ class Wakyu:
         self.lengths = norm(self.ends(angle) - n, axis=1)
 
     @property
-    def pitch(self):
-        """握りのすぐ上の、断面1つの長さ。上へ一尺ほどのあいだの平均。"""
-        s = np.cumsum(self.ds[:HEAD][::-1])
-        n = abs(s - SHAKU).argmin()
-        return s[n] / (n + 1)
+    def marks(self):
+        """本弭の先から弓の曲線に沿って、一尺ごとの所の断面の番号。端数は残す。"""
+        s = np.r_[0.0, np.cumsum(self.ds[::-1])]
+        return 720.0 - np.interp(np.arange(SHAKU, s[-1], SHAKU), s, np.arange(721))
 
     def grow(self, nari):
         """握りの高さを決め、木目に沿った歪みを付ける。横のずれは dy に足し、曲がりを返す。"""

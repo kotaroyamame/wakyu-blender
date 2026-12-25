@@ -10,11 +10,21 @@ YAZURI = (417, 443)  # 握りのすぐ上の矢摺籐
 HOLD = (443, 479)  # 握り革
 ENDS = ((18, 54), (682, 702))  # 弭のきわの長い籐（鏑籐）
 SHAKU = 1000.0 / 3.3  # 一尺（mm）
+# 白木に描く竹の節。的の側の竹に7つ、弦の側の竹に6つ、互い違いに並ぶ。
+# 的の側：弭冠節、掛節、烏肩節、足付節、手下節、乙腰節、引掛節。
+# 引掛節は、下の籐に隠れないように、籐の約3.5 cm上に置く。
+# 弦の側：姫反節、上成節、目付節、矢摺節、下成節、小反節。矢摺節は矢摺籐と握り革の境にあり、見えない。
+NODES = {
+    "的": (86, 189, 293, 394, 492, 581, 645),
+    "弦": (143, 243, 337, 443, 535, 615),
+}
 # 塗り、籐、革、弦の色（リニアのRGB）と粗さ。
 PAINTS = {
     "黒漆": (0.010, 0.009, 0.010, 0.25),
     "朱漆": (0.480, 0.024, 0.008, 0.25),
     "白木の竹": (0.760, 0.560, 0.270, 0.45),
+    "竹の節": (0.300, 0.130, 0.035, 0.55),
+    "節の際": (0.840, 0.670, 0.390, 0.45),
     "白木の側木": (0.560, 0.290, 0.095, 0.55),
     "籐": (0.800, 0.650, 0.390, 0.45),
     "籐の巻き目": (0.620, 0.450, 0.220, 0.45),
@@ -34,7 +44,7 @@ PAINTS = {
 # 柄の名前と、地、握り革、弦の色。
 GARA = {
     "白木": ("白木の竹", "緑の革", "白い弦"),
-    "尺籐": ("白木の竹", "緑の革", "白い弦"),
+    "尺籐": ("黒漆", "黒い革", "漆の弦"),
     "塗り弓 黒": ("黒漆", "黒い革", "漆の弦"),
     "塗り弓 朱": ("朱漆", "黒い革", "漆の弦"),
     "重籐": ("黒漆", "黒い革", "漆の弦"),
@@ -63,10 +73,10 @@ def groups(start, stop, counts, wide, gap):
         at += space - gap
 
 
-def rattan(gara, pitch):
+def rattan(gara, marks):
     """籐を巻く所。数える籐を握りの上と下に分け、数えない籐（矢摺籐と弭のきわなど）を別に返す。
 
-    pitch は、矢摺籐のあたりの断面1つの長さ（mm）。
+    marks は、本弭の先から一尺ごとの所の断面の番号。
     """
     if gara == "重籐":
         up = groups(YAZURI[0], ENDS[0][1], [36], 7, 3)
@@ -78,16 +88,21 @@ def rattan(gara, pitch):
         return [*up], [*low], [*ENDS, YAZURI]
     if gara.startswith("塗り弓"):
         return [], [], [(18, 28), (692, 702), YAZURI]
-    long = (HOLD[0] - round(SHAKU / pitch), HOLD[0])
-    return [], [], [(58, 63), (657, 662), long if gara == "尺籐" else YAZURI]
+    if gara == "尺籐":
+        # 弓を物差しに使えるように、一尺ごとに巻く。三尺の所は矢摺籐と握り革のあたりに来るので、
+        # 重なるか、すきまが3 cm ほどより狭いときは巻かず、矢摺籐を目印にする。
+        rings = [(round(m - 2.5), round(m - 2.5) + 5) for m in marks]
+        rings = [r for r in rings if r[1] <= YAZURI[0] - 10 or r[0] >= HOLD[1]]
+        return [], [], [*rings, YAZURI]
+    return [], [], [(58, 63), (657, 662), YAZURI]
 
 
-def paintwork(gara, pitch, body="竹と木", iron=0):
+def paintwork(gara, marks, body="竹と木", iron=0):
     """断面ごとの色の名前と、弦の色の名前。iron は弭槍の袋がかぶさる断面の数。"""
     ground, hold, cord = (MARUKI if body == "丸木" else {}).get(gara, GARA[gara])
     row = np.full(720, ground, dtype=object)
     row[slice(*HOLD)] = hold
-    up, low, plain = rattan(gara, pitch)
+    up, low, plain = rattan(gara, marks)
     for a, b in up + low:
         row[a:b] = "籐"
     for a, b in plain:
@@ -96,9 +111,9 @@ def paintwork(gara, pitch, body="竹と木", iron=0):
     return row, cord
 
 
-def coat(gara, pitch, polys, cross, loop, body="竹と木", iron=0):
+def coat(gara, marks, polys, cross, loop, body="竹と木", iron=0):
     """面ごとの色の名前。cross は断面の点（721×24×3）、loop は弦輪を巻く断面。"""
-    row, cord = paintwork(gara, pitch, body, iron)
+    row, cord = paintwork(gara, marks, body, iron)
     # 側面のうち、的側と弦側の竹にはさまれた木の部分。
     middle = (cross[250] + np.roll(cross[250], -1, axis=0)) / 2
     away = np.hypot(middle[:, 0], middle[:, 2])
@@ -113,10 +128,16 @@ def coat(gara, pitch, polys, cross, loop, body="竹と木", iron=0):
         if max(p) >= STRING or under or all(loop[k // 24] for k in p):
             names.append(cord)
             continue
-        name = row[min(min(p) // 24, 719)]
+        at = min(min(p) // 24, 719)
+        name = row[at]
         columns = sorted({k % 24 for k in p})
         j = 23 if columns == [0, 23] else columns[0]
         if name == "白木の竹" and (flank[j] or len(columns) > 2):
             name = "白木の側木"
+        elif name == "白木の竹":
+            near = np.abs(
+                np.array(NODES["的" if middle[j, 0] > 0 else "弦"]) - at
+            ).min()
+            name = {0: "竹の節", 1: "節の際"}.get(near, name)
         names.append(name)
     return names
