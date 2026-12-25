@@ -15,11 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import itertools
 
 from nocking import NAME, nocking
-from patterns import PATTERN, patterns
+from patterns import PATTERN, PLAIN, patterns
 from wakyu import SIZES, Wakyu
 from wakyu import arrow as ya
 from wakyu.coefficients import compress
-from wakyu.gara import GARA, PAINTS, coat
+from wakyu.gara import GARA, PAINTS, coat, paintwork
+from wakyu.profile import CORD, WOOD
+from wakyu.spear import ROWS
 
 if not bpy.app.background or bpy.data.filepath:
     raise RuntimeError("新規のバックグラウンドプロセスで起動してください")
@@ -94,7 +96,7 @@ def original(bands, loop):
     """柄を選ばないときの色。帯があれば黒漆の地に塗り分け、なければ形状データの色のまま。"""
     index = np.full_like(indexes, number["漆の弦"]) if bands else indexes.copy()
     for i, p in enumerate(polys):
-        if max(p) >= 17304:
+        if max(p) >= WOOD:
             continue
         at = (min(p) // 24 + 0.5) / 720
         if all(loop[k // 24] for k in p):
@@ -109,6 +111,7 @@ sample = ya.sample()
 sample_paints = [paint("見本の矢 " + n, (*c, 1.0), r) for n, c, r in ya.PAINTS]
 nock = nocking(ya.DEPTH * 0.001)
 pattern = patterns(GARA)
+choice = next(i.identifier for i in pattern.interface.items_tree if i.name == "柄")
 
 
 def example(name):
@@ -121,6 +124,16 @@ def example(name):
     mesh.polygons.foreach_set("use_smooth", sample.smooth)
     mesh.update()
     return mesh
+
+
+def runs(nari, pitch):
+    """見出しの絵に使う、断面の番号の始まりと終わり、色の名前。"""
+    if nari.gara:
+        row = paintwork(nari.gara, pitch, nari.body, ROWS if nari.spear else 0)[0]
+        cuts = [0, *(i for i in range(1, 720) if row[i] != row[i - 1]), 720]
+        return [(a, b, row[a]) for a, b in itertools.pairwise(cuts)]
+    marks = [(round(a * 720), round(b * 720), c) for a, b, c in nari.bands]
+    return [(0, 720, "黒漆"), *marks] if marks else []
 
 
 def drive(f, ob, x, y):
@@ -143,14 +156,22 @@ def drive(f, ob, x, y):
     f.update()
 
 
-def preview(col, xyz, tone, bands):
+def preview(col, xyz, tone, colors):
     # アセットブラウザーに原稿と同じ輪郭を収める。正面の張り顔とフルドロー。種類の色は下線だけ。
     n = 256
     pic = np.full((n, n, 4), [0.939, 0.926, 0.889, 1.0], dtype="f")
     pic[7:11, 18:238, :3] = tone
 
+    # 枠からはみ出す長い弓は、上下が収まるように縮める。
+    low = min(d[:, 2].min() for d in xyz)
+    high = max(d[:, 2].max() for d in xyz)
+    scale, level = 101.0, 99.0
+    if level + scale * high > 248.0 or level + scale * low < 14.0:
+        scale = 230.0 / (high - low)
+        level = 17.0 - scale * low
+
     def trace(pts, color, radius, x0):
-        points = pts[:, [0, 2]] * 101.0 + [x0, 99.0]
+        points = pts[:, [0, 2]] * scale + [x0, level]
         for a, b in itertools.pairwise(points):
             p = np.minimum(a, b)
             q = np.maximum(a, b)
@@ -168,14 +189,17 @@ def preview(col, xyz, tone, bands):
             panel += (color - panel) * shade
 
     for j, (data, left) in enumerate(zip(xyz, [27.0, 217.0])):
-        cord = data[17304:].reshape(31, 12, 3).mean(1)
-        rod = data[:17304].reshape(721, 24, 3).mean(1)
+        cord = data[WOOD:CORD].reshape(31, 12, 3).mean(1)
+        rod = data[:WOOD].reshape(721, 24, 3).mean(1)
         trace(cord, [0.19, 0.17, 0.14], 0.95, left)
-        if bands:
-            trace(rod[::3], [0.10, 0.09, 0.09], 2.2, left)
-            for a, b, c in bands:
+        if len(data) > CORD:
+            blade = data[CORD:]
+            tip = blade[np.argmax(blade @ (rod[0] - rod[3]))]
+            trace(np.stack([rod[0], tip]), [0.42, 0.44, 0.46], 2.2, left)
+        if colors:
+            for a, b, c in colors:
                 shown = np.array(PAINTS[c][:3]) ** 0.4545
-                trace(rod[round(a * 720) : round(b * 720) + 1], shown, 2.2, left)
+                trace(rod[a : b + 1], shown, 2.2, left)
         else:
             trace(rod[::3], [0.23, 0.117, 0.04], 2.4, left)
             trace(
@@ -204,17 +228,33 @@ def make(kind, x0, tone):
     col = bpy.data.collections.new(name)
     s.collection.children.link(col)
     mesh = bpy.data.meshes.new(name + "・弓身と弦")
-    mesh.from_pydata(v.tolist(), [], polys)
-    bands = size.nari.bands
+    shape = Wakyu(kind, src)
+    nari = size.nari
+    extra = shape.spear
+    iron = ROWS if extra else 0
+    rest = [[k + CORD for k in f] for f in extra.faces] if extra else []
+    mesh.from_pydata(v.tolist(), [], polys + rest)
     for m in slots:
         mesh.materials.append(m)
-    shape = Wakyu(kind, src)
-    mesh.polygons.foreach_set("material_index", original(bands, shape.loop))
-    for gara in GARA:
-        names = coat(gara, size.length, polys, shape.cross, shape.loop)
+    # 弭槍の色は、どの柄でも同じ。
+    metal = [number[extra.names[i]] for i in extra.paint] if extra else []
+    looks = {
+        gara: [
+            number[n]
+            for n in coat(
+                gara, shape.pitch, polys, shape.cross, shape.loop, nari.body, iron
+            )
+        ]
+        for gara in GARA
+    }
+    base = looks[nari.gara] if nari.gara else original(nari.bands, shape.loop)
+    mesh.polygons.foreach_set("material_index", [*base, *metal])
+    for gara, look in looks.items():
         layer = mesh.attributes.new("柄 " + gara, "INT", "FACE")
-        layer.data.foreach_set("value", [number[n] for n in names])
-    mesh.polygons.foreach_set("use_smooth", np.ones(len(polys), dtype=bool))
+        layer.data.foreach_set("value", look + metal)
+    mesh.polygons.foreach_set(
+        "use_smooth", [True] * len(polys) + (extra.smooth if extra else [])
+    )
     mesh.update()
     bow = bpy.data.objects.new(name, mesh)
     col.objects.link(bow)
@@ -239,8 +279,10 @@ def make(kind, x0, tone):
         ("末弭", range(17304, 17316)),
         ("筈", range(17484, 17496)),
         ("本弭", range(17664, 17676)),
-        ("弓身", range(17304)),
-        ("弦", range(17304, 17676)),
+        ("弓身", range(iron * 24, WOOD)),
+        ("弦", range(WOOD, CORD)),
+        # 弭槍は袋も含む。袋の底の縁の断面は、弓身と両方に入る。
+        *([("弭槍", [*range((iron + 1) * 24), *range(CORD, len(v))])] if extra else []),
     ]:
         bow.vertex_groups.new(name=tag).add(list(ii), 1.0, "REPLACE")
     bow.shape_key_add(name="張り顔", from_mix=False)
@@ -253,6 +295,8 @@ def make(kind, x0, tone):
         drive(sh.driver_add("value"), bow, x, wt[:, i])
     m = bow.modifiers.new(PATTERN, "NODES")
     m.node_group = pattern
+    if nari.gara:
+        m[choice] = [PLAIN, *GARA].index(nari.gara)
     m.show_group_selector = m.show_manage_panel = False
     for i, label in enumerate(["筈", "末弭", "本弭"]):
         o = bpy.data.objects.new(label + "｜" + name, None)
@@ -280,12 +324,18 @@ def make(kind, x0, tone):
         "弓を選択してカスタムプロパティ「引き尺_cm」を変更。"
         "モディファイアー「弓の柄」で、白木、塗り弓、重籐などの柄に替えられる。"
         "つがえてある矢を選ぶと、モディファイアー「矢をつがえる」で好きな矢に替えられる。"
-        f"弓の長さ {size.length / 10:.0f} cm（弓の曲線に沿って測る）、"
+        f"弓の長さ {size.length / 10:.0f} cm（弓の曲線に沿って測る"
+        f"{'。弭槍は含まない' if extra else ''}）、"
         f"張り顔 {x.min():.1f} cm、フルドロー {x.max():.1f} cm。"
     )
     for tag in ["和弓", "弓道", "日本の弓", size.label]:
         col.asset_data.tags.new(tag)
-    preview(col, [v, v + np.einsum("i,ijk->jk", wt[-1], delta)], tone, bands)
+    preview(
+        col,
+        [v, v + np.einsum("i,ijk->jk", wt[-1], delta)],
+        tone,
+        runs(nari, shape.pitch),
+    )
     print(
         name,
         len(mesh.vertices),
@@ -298,14 +348,18 @@ def make(kind, x0, tone):
     return bow
 
 
-# 左から並寸、二寸伸び、四寸伸び、古成。どの弓をどこまで引いても、隣の弓や矢に重ならない間隔で置く。
+# 左から並寸、二寸伸び、四寸伸び、古成、丸木弓、弭槍の付いた丸木弓、伏竹弓。
+# どの弓をどこまで引いても、隣の弓や矢に重ならない間隔で置く。
 tones = (
     [0.026, 0.36, 0.32],
     [0.58, 0.17, 0.068],
     [0.11, 0.17, 0.42],
     [0.05, 0.04, 0.04],
+    [0.30, 0.13, 0.05],
+    [0.42, 0.43, 0.45],
+    [0.62, 0.50, 0.30],
 )
-places = (-1.85, 0.0, 1.85, 3.70)
+places = [1.85 * i for i in range(-1, 6)]
 bows = [make(kind, x0, t) for kind, x0, t in zip(SIZES, places, tones, strict=True)]
 for o in bpy.context.view_layer.objects:
     o.select_set(False)
@@ -313,7 +367,7 @@ bows[0].select_set(True)
 bpy.context.view_layer.objects.active = bows[0]
 s.frame_set(1)
 bpy.context.view_layer.update()
-# 開いた時に四本を正面から確認できるようにする。人形や外部スクリプトを含めない。
+# 開いた時に七本を正面から確認できるようにする。人形や外部スクリプトを含めない。
 for screen in bpy.data.screens:
     for area in screen.areas:
         sp = area.spaces.active
@@ -329,8 +383,8 @@ for screen in bpy.data.screens:
             sp.shading.background_color = (0.79, 0.79, 0.75)
             sp.overlay.show_overlays = False
             sp.region_3d.view_perspective = "ORTHO"
-            sp.region_3d.view_location = (1.05, 0, 0.32)
-            sp.region_3d.view_distance = 5.8
+            sp.region_3d.view_location = (3.85, 0, 0.32)
+            sp.region_3d.view_distance = 10.2
             sp.region_3d.view_rotation = Quaternion((0.70710678, 0.70710678, 0, 0))
 info = bpy.data.texts.new("使い方.txt")
 table = "\n".join(
@@ -338,20 +392,24 @@ table = "\n".join(
     f"フルドロー {z.full / 10:.1f}"
     for z in SIZES.values()
 )
-face = Wakyu("namisun", src).face / 10
-info.write(f"""和弓ライブラリ v2.4
-左から並寸、二寸伸び、四寸伸び、古成 一寸詰め。どれも握りの位置が原点。寸法の単位は cm。
+face, wood, bamboo = (
+    Wakyu(k, src).face / 10 for k in ("namisun", "maruki", "fusetake")
+)
+info.write(f"""和弓ライブラリ v2.5
+左から並寸、二寸伸び、四寸伸び、古成 一寸詰め、丸木弓、丸木弓 弭槍、伏竹弓。どれも握りの位置が原点。寸法の単位は cm。
 {table}
 
 弓の長さは、末弭の先から本弭の先まで、弓の曲線に沿って測った値です。
 張り顔は、引いていないときの、握りの中央の弦側の面から弦までの距離です。
-フルドローと引き尺は、同じ所から筈まで、矢の方向に測ります。握りの中心からなら {face:.2f} を足します。
+フルドローと引き尺は、同じ所から筈まで、矢の方向に測ります。握りの中心からなら {face:.2f}、丸木弓は {wood:.2f}、伏竹弓は {bamboo:.2f} を足します。
+丸木弓 弭槍の弓の長さに、弭槍は入っていません。
 
 弓身を選択し、オブジェクトプロパティのいちばん下にあるカスタムプロパティを開きます。
 引き尺_cm の数字をドラッグ、または数値を入力してください。キーフレームも設定できます。
 
 弓の柄は、弓身を選択し、モディファイアープロパティ（青いスパナ）の「弓の柄」の「柄」で選びます。
 標準、白木、尺籐、塗り弓 黒、塗り弓 朱、重籐、相位弓があります。塗り、籐、握り革、弦の色が替わります。
+初めの柄は、丸木弓が尺籐、伏竹弓が重籐、ほかは標準です。弭槍の色は変わりません。
 glTF に書き出すときは「モディファイアーを適用」にチェックを付けると、選んだ柄で出ます。
 FBX では、チェックを外すと引く動きが出て標準の色になり、付けたままだと柄だけが出ます。
 
@@ -368,7 +426,7 @@ FBX では、チェックを外すと引く動きが出て標準の色になり�
 """)
 info.use_fake_user = True
 bpy.context.preferences.filepaths.save_version = 0
-assert len(s.objects) == 20
+assert len(s.objects) == 35
 scratch.cleanup()
 bpy.ops.wm.save_as_mainfile(
     filepath=str(out.absolute()), compress=True, check_existing=True

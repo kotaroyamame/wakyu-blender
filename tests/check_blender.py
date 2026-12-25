@@ -16,7 +16,7 @@ from mathutils.bvhtree import BVHTree
 from wakyu import Wakyu
 from wakyu import arrow as ya
 from wakyu.gara import GARA, PAINTS
-from wakyu.profile import pins, spine
+from wakyu.profile import CORD, WOOD, pins, spine
 
 if not bpy.app.background or not bpy.data.filepath:
     raise RuntimeError("検査用のBlenderプロセスで実行してください")
@@ -28,10 +28,15 @@ spec = {
     "nisun_nobi": ("和弓 二寸伸び 227cm", 227.0, 15.5, 90.0),
     "yonsun_nobi": ("和弓 四寸伸び 233cm", 233.0, 16.0, 95.0),
     "konari_issun_zume": ("和弓 古成 一寸詰め 218cm", 218.0, 15.0, 82.5),
+    "maruki": ("和弓 丸木弓 238cm", 238.0, 15.0, 90.0),
+    "maruki_hazuyari": ("和弓 丸木弓 弭槍 238cm", 238.0, 15.0, 90.0),
+    "fusetake": ("和弓 伏竹弓 236cm", 236.0, 15.0, 85.0),
 }
+# はじめの柄。書いていない弓は「標準」。
+first = {"maruki": "尺籐", "maruki_hazuyari": "尺籐", "fusetake": "重籐"}
 s = bpy.context.scene
 key = "引き尺_cm"
-assert len(s.objects) == 20 and s.unit_settings.scale_length == 1.0
+assert len(s.objects) == 5 * len(spec) and s.unit_settings.scale_length == 1.0
 assert sorted(c.name for c in s.collection.children) == sorted(
     v[0] for v in spec.values()
 )
@@ -58,7 +63,7 @@ assert len(bpy.data.materials) == len(colors) + len(lacquer) + len(ya.PAINTS)
 # 古成の弦は、端から端まで漆の黒。
 mesh = s.objects[spec["konari_issun_zume"][0]].data
 cord = {
-    mesh.materials[p.material_index] for p in mesh.polygons if p.vertices[0] >= 17304
+    mesh.materials[p.material_index] for p in mesh.polygons if p.vertices[0] >= WOOD
 }
 assert [m.name for m in cord] == ["柄 漆の弦"] and max(
     cord.pop().diffuse_color[:3]
@@ -78,7 +83,7 @@ def setdraw(o, x):
 def shape(o):
     dg = bpy.context.evaluated_depsgraph_get()
     z = o.evaluated_get(dg)
-    a = np.empty(17676 * 3, "f")
+    a = np.empty(len(o.data.vertices) * 3, "f")
     z.data.vertices.foreach_get("co", a)
     return a.reshape(-1, 3).astype(float) * 1000
 
@@ -292,12 +297,13 @@ def aim(o, b):
     got = nocked(o)
     assert norm(got - seated[order], axis=1).max() < 0.005
     choose(o, 部品に分かれた矢=None)
-    assert [m.name for m in o.modifiers] == ["弓の柄"] and len(shape(o)) == 17676
+    assert [m.name for m in o.modifiers] == ["弓の柄"]
+    assert len(shape(o)) == CORD + (len(b.spear.vertices) if b.spear else 0)
     print("矢の位置と向きのずれ", f"{worst:.5f} mm", flush=True)
     return worst
 
 
-def dress(o):
+def dress(o, kind):
     """柄を順に選び、表示中の面の色を末弭から本弭まで読んで、籐の数と地の色を確かめる。"""
     m = o.modifiers["弓の柄"]
     tree = m.node_group.interface.items_tree
@@ -305,7 +311,8 @@ def dress(o):
     items = m.id_properties_ui(field).as_dict()["items"]
     number = {i[0]: i[4] for i in items}
     assert list(number.items()) == [(n, i) for i, n in enumerate(["標準", *GARA])]
-    assert m[field] == 0
+    start = m[field]
+    assert start == number[first.get(kind, "標準")]
     before = shape(o)
 
     def rows():
@@ -315,12 +322,33 @@ def dress(o):
         for p in me.polygons:
             v = p.vertices
             name = me.materials[p.material_index].name.removeprefix("柄 ")
-            place = "弦" if v[0] >= 17304 else min(v) // 24
+            place = min(v) // 24
+            if v[0] >= WOOD:
+                place = "弦" if v[0] < CORD else "弭槍"
             found.setdefault(place, set()).add(name)
         cord = found.pop("弦")
+        # 弭槍と、末弭にかぶさる袋は、どの柄でも同じ鉄の色。
+        iron = {"黒い鉄", "鉄", "樋の鉄", "白木の側木"}
+        assert found.pop("弭槍", None) == (iron if "弭槍" in o.name else None)
+        if "弭槍" in o.name:
+            assert all(found[i] == {"黒い鉄"} for i in range(21))
+            # 頂点グループ「弭槍」で選べる面は、鉄の色の面と同じ。
+            index = o.vertex_groups["弭槍"].index
+            inside = {
+                v.index for v in me.vertices if index in {g.group for g in v.groups}
+            }
+            for p in me.polygons:
+                name = me.materials[p.material_index].name.removeprefix("柄 ")
+                assert inside.issuperset(p.vertices) == (name in iron)
         return [found[i] for i in range(720)], cord
 
+    shown = rows()
+    m[field] = 0
+    o.update_tag()
+    bpy.context.view_layer.update()
     plain = rows()
+    # はじめの柄がある弓は、「標準」もその柄と同じ色。
+    assert plain == shown
     counts = {"重籐": (36, 28), "相位弓": (22, 15)}
     grounds = {
         "塗り弓 黒": "黒漆",
@@ -328,6 +356,8 @@ def dress(o):
         "重籐": "黒漆",
         "相位弓": "黒漆",
     }
+    if kind.startswith("maruki"):
+        grounds |= {"白木": "木地", "尺籐": "茶漆"}
     for name, i in number.items():
         m[field] = i
         o.update_tag()
@@ -336,10 +366,10 @@ def dress(o):
         np.testing.assert_array_equal(shape(o), before)
         if i == 0:
             continue
-        assert found != plain[0], name
+        assert (found == plain[0]) == (name == first.get(kind)), name
         ground = grounds.get(name, "白木の竹")
         assert ground in set().union(*found[100:400]), name
-        assert cord == {"白い弦" if ground == "白木の竹" else "漆の弦"}, name
+        assert cord == {"漆の弦" if "漆" in ground else "白い弦"}, name
         wound = ["籐" in f or "籐の巻き目" in f for f in found]
         assert all(wound[417:443]) and not any(wound[443:479]), name
         if name in counts:
@@ -351,6 +381,9 @@ def dress(o):
     o.update_tag()
     bpy.context.view_layer.update()
     assert rows() == plain
+    m[field] = start
+    o.update_tag()
+    bpy.context.view_layer.update()
     print(o.name, "柄", len(number), "種", flush=True)
 
 
@@ -363,7 +396,7 @@ for k, b in bows.items():
     series = np.append(np.arange(b.minimum, b.maximum, 0.5), b.maximum)
     result[k].update(scan(o, b, series))
     result[k]["矢のずれ_mm"] = aim(o, b)
-    dress(o)
+    dress(o, k)
 
 
 def append(nm):
@@ -381,10 +414,11 @@ where = src + "/Collection/"
 bpy.ops.wm.append(directory=where, filename=spec["namisun"][0])
 assert len(bpy.context.scene.objects) == len(bpy.data.objects) == 5
 bpy.ops.wm.read_factory_settings(use_empty=True)
-kinds = ["namisun", "namisun", "nisun_nobi", "yonsun_nobi", "konari_issun_zume"]
-A, B, C, E, F = (append(spec[k][0]) for k in kinds)
+kinds = ["namisun", *spec]
+crowd = [append(spec[k][0]) for k in kinds]
+A, B, C, *_ = crowd
 assert A != B and A.data != B.data
-for ob, n in zip((A, B, C, E, F), kinds):
+for ob, n in zip(crowd, kinds):
     b = bows[n]
     ob.location = (0.5, -0.2, 0.9)
     ob.rotation_euler = (0.31, -0.48, 0.12)
@@ -400,12 +434,10 @@ short = a.vertices * [0.9, 1.0, 1.0]
 ob = quarrel("短い矢", short, a.faces, Matrix.Rotation(2.5, 4, "Z"))
 for bow in (A, C):
     choose(bow, 矢=ob)
-arrows = [
-    (short if o in (A, C) else a.vertices) - [ya.DEPTH, 0, 0] for o in (A, B, C, E, F)
-]
-# 1本目だけを張り顔からフルドローまで動かし、ほかの4本は止めておく。
+arrows = [(short if o in (A, C) else a.vertices) - [ya.DEPTH, 0, 0] for o in crowd]
+# 1本目だけを張り顔からフルドローまで動かし、ほかの弓は止めておく。
 still = []
-for ob, n, u in zip((B, C, E, F), kinds[1:], (0.8, 0.5, 1.0, 0.6)):
+for ob, n, u in zip(crowd[1:], kinds[1:], (0.8, 0.5, 1.0, 0.6, 0.3, 0.9, 0.7)):
     b = bows[n]
     still.append((ob, b.minimum + u * (b.maximum - b.minimum), b.face))
     setdraw(*still[-1][:2])
@@ -420,7 +452,7 @@ for f in range(1, 51):
     assert abs(pins(shape(A))[15, 0] + d + b.face) < 0.001
     for ob, fixed, face in still:
         assert abs(pins(shape(ob))[15, 0] + fixed + face) < 0.001
-    for ob, expected in zip((A, B, C, E, F), arrows):
+    for ob, expected in zip(crowd, arrows):
         assert norm(nocked(ob) - expected, axis=1).max() < 0.005
     if f in keys:
         assert abs(d - keys[f]) < 0.0001

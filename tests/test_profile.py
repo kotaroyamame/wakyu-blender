@@ -1,4 +1,4 @@
-"""Blenderを起動せず、4種類の弓の寸法と引いたときの形、見本の矢を検査する。"""
+"""Blenderを起動せず、7種類の弓の寸法と引いたときの形、弭槍、見本の矢を検査する。"""
 
 import unittest
 from collections import Counter
@@ -9,7 +9,8 @@ from numpy.linalg import norm
 
 from wakyu import SIZES, Wakyu, arrow, gauge
 from wakyu.gara import GARA, HOLD, SHAKU, YAZURI, rattan
-from wakyu.profile import TIPS, pins, rays
+from wakyu.profile import CORD, TIPS, WOOD, pins, rays
+from wakyu.spear import BLADE, NECK, PIN, ROWS, spear
 
 # 弓の長さ、張り顔、フルドロー。計算に使う値とは別に、ここにも書いて照合する。
 SPEC = {
@@ -17,12 +18,30 @@ SPEC = {
     "nisun_nobi": (2270.0, 155.0, 900.0),
     "yonsun_nobi": (2330.0, 160.0, 950.0),
     "konari_issun_zume": (2180.0, 150.0, 825.0),
+    "maruki": (2380.0, 150.0, 900.0),
+    "maruki_hazuyari": (2380.0, 150.0, 900.0),
+    "fusetake": (2360.0, 150.0, 850.0),
 }
+# 反り返しのある、今の和弓と同じ成りの弓。
+CURVED = ("namisun", "nisun_nobi", "yonsun_nobi", "konari_issun_zume")
 
 
 def tape(line):
     """曲線にメジャーを沿わせた長さ。"""
     return norm(np.diff(line, axis=0), axis=1).sum()
+
+
+def closed(test, v, faces):
+    """どの部品も閉じていて、面は外を向く。"""
+    edges = Counter(e for f in faces for e in zip(f, f[1:] + f[:1]))
+    for (p, q), n in edges.items():
+        test.assertEqual((n, edges[q, p]), (1, 1))
+    volume = sum(
+        np.linalg.det(v[[f[0], f[i], f[i + 1]]])
+        for f in faces
+        for i in range(1, len(f) - 1)
+    )
+    test.assertGreater(volume, 0.0)
 
 
 class TestWakyu(unittest.TestCase):
@@ -48,18 +67,19 @@ class TestWakyu(unittest.TestCase):
         for kind, (length, brace, full) in SPEC.items():
             with self.subTest(kind):
                 bow = Wakyu(kind)
+                count = 17676 + (len(bow.spear.vertices) if bow.spear else 0)
                 previous = None
                 for d in np.append(np.arange(brace, full), full):
                     p = bow.evaluate(d)
                     self.assertTrue(np.isfinite(p.mesh).all())
-                    self.assertEqual(p.mesh.shape, (17676, 3))
+                    self.assertEqual(p.mesh.shape, (count, 3))
                     q = pins(p.mesh)
                     np.testing.assert_allclose(
                         q[[0, 15, 30]], [p.top, p.nock, p.bottom], atol=0.00001
                     )
                     # 弦の端は、弭の厚みの中心から決まった距離にある。
                     np.testing.assert_allclose(
-                        norm(p.arc[TIPS] - q[[0, 30]], axis=1),
+                        norm(p.arc[bow.tips] - q[[0, 30]], axis=1),
                         bow.seat,
                         atol=0.00001,
                     )
@@ -80,13 +100,14 @@ class TestWakyu(unittest.TestCase):
                         self.assertLess(p.top[0], previous.top[0])
                         self.assertLess(p.bottom[0], previous.bottom[0])
                         self.assertGreater(gauge(p.arc)[0], gauge(previous.arc)[0])
-                        step = norm(p.mesh - previous.mesh, axis=1).max()
+                        step = norm(p.mesh - previous.mesh, axis=1)[:CORD].max()
                         self.assertLess(step, 1.001)
                     previous = p
 
     def test_nari(self):
         # 和弓に共通の成り。弦からいちばん離れるのは握りより上の鳥打ちで、弭は弦に沿う。
-        for kind, (length, brace, _) in SPEC.items():
+        for kind in CURVED:
+            _, brace, _ = SPEC[kind]
             with self.subTest(kind):
                 p = Wakyu(kind).evaluate(brace)
                 depth = p.arc[:, 0] - p.nock[0]
@@ -99,6 +120,66 @@ class TestWakyu(unittest.TestCase):
                 # 張り顔に波打ちがない。傾きの増減が入れ替わるのは4か所だけ。
                 step = np.diff(rays(p.arc))
                 self.assertEqual(np.count_nonzero(np.diff(np.sign(step))), 4)
+
+    def test_plain_arc(self):
+        # 伏竹弓は、反り返しのない弧。張り顔でもフルドローでも、端から端まで同じ向きに曲がる。
+        bow = Wakyu("fusetake")
+        for d in (bow.minimum, bow.maximum):
+            a = np.degrees(rays(bow.evaluate(d).arc))
+            self.assertGreater(np.diff(a).min(), 0.0)
+        # フルドローの曲がりは、上下の弓でほぼ一様。
+        s = np.cumsum(bow.ds) / bow.size.length
+        turned = np.diff(np.interp(np.linspace(0.05, 0.95, 10), s, a))
+        self.assertLess(turned.max(), 1.6 * turned.min())
+
+    def test_wood(self):
+        # 丸木弓は木目に沿って少し歪む。横へも、弓の成りの向きへも。
+        for kind in ("maruki", "maruki_hazuyari"):
+            with self.subTest(kind):
+                bow = Wakyu(kind)
+                step = np.diff(rays(bow.evaluate(bow.minimum).arc))
+                self.assertGreater(np.count_nonzero(np.diff(np.sign(step))), 4)
+                aside = np.cumsum(bow.dy) - np.cumsum(Wakyu("fusetake").dy)
+                self.assertTrue(8.0 < np.ptp(aside) < 30.0, np.ptp(aside))
+        # どの弓も、籐頭の高さが決めた割合にある。
+        for kind, hold in (("maruki", 0.337), ("fusetake", 0.403)):
+            low = Wakyu(kind).ds[443:].sum() / SPEC[kind][0]
+            self.assertAlmostEqual(low, hold, places=4)
+
+    def test_spear(self):
+        a = spear()
+        closed(self, a.vertices, a.faces)
+        self.assertEqual(len(a.faces), len(a.paint))
+        self.assertEqual(len(a.faces), len(a.smooth))
+        self.assertAlmostEqual(a.vertices[:, 0].max(), NECK + BLADE)
+        self.assertAlmostEqual(BLADE, 3 * 1000 / 33)
+        plain, bow = Wakyu("maruki"), Wakyu("maruki_hazuyari")
+        wide = np.ptp(bow.cross[:, :, 1], axis=1)
+        # 目釘は袋から両側へ少し出る。
+        at = np.searchsorted(np.cumsum(bow.ds), PIN)
+        self.assertTrue(0.0 < 2 * abs(a.vertices[:, 2]).max() - wide[at] < 4.0)
+        # 弦輪は袋のすぐ下に掛かり、弓はそこで細くならない。
+        self.assertEqual(np.flatnonzero(bow.loop)[:3].tolist(), [21, 22, 23])
+        self.assertEqual(ROWS, 21)
+        base = np.ptp(plain.cross[:, :, 1], axis=1)
+        self.assertGreater((wide - base)[ROWS:700].min(), -0.01)
+        # その下の両脇が左右対称に張り出し、下へ斜めに細くなる。
+        self.assertAlmostEqual(wide[25] - base[25], 9.0, delta=0.1)
+        self.assertLess(np.diff(wide[25:46]).max(), 0.0)
+        self.assertAlmostEqual(wide[50], base[50], delta=0.01)
+        side = bow.cross[25][:, 1]
+        self.assertAlmostEqual(side.max(), -side.min(), delta=0.1)
+        # 弭槍は、引いても末弭に付いたまま形を変えない。
+        for d in (bow.minimum, 500.0, bow.maximum):
+            p = bow.evaluate(d)
+            blade = p.mesh[CORD:]
+            tip = blade[a.vertices[:, 0].argmax()]
+            self.assertAlmostEqual(norm(tip - p.arc[0]), NECK + BLADE, delta=0.1)
+            np.testing.assert_allclose(
+                norm(blade - blade[0], axis=1),
+                norm(a.vertices - a.vertices[0], axis=1),
+                atol=0.00001,
+            )
 
     def test_control(self):
         for kind, (_, brace, full) in SPEC.items():
@@ -115,8 +196,9 @@ class TestWakyu(unittest.TestCase):
                 Wakyu(kind)
 
     def test_section(self):
-        # 断面は、弦側が的側より狭い。矢摺り節の厚みは7分。弦は弓身に当たらない。
+        # 断面は、弦側が的側より狭い。丸木弓だけは円。弦は弓身に当たらない。
         for kind, (_, brace, full) in SPEC.items():
+            wood = kind.startswith("maruki")
             with self.subTest(kind):
                 bow = Wakyu(kind)
                 a = np.r_[bow.a0[0], (bow.a0[:-1] + bow.a0[1:]) / 2, bow.a0[-1]]
@@ -124,25 +206,32 @@ class TestWakyu(unittest.TestCase):
                     depth = bow.cross[i] @ [np.cos(a[i]), 0.0, -np.sin(a[i])]
                     side = abs(bow.cross[i][:, 1])
                     t = np.ptp(depth) / 4
-                    self.assertLess(
-                        side[depth < -t].max(), 0.85 * side[depth > t].max()
-                    )
+                    if wood:
+                        self.assertAlmostEqual(np.ptp(depth) / 2, side.max(), delta=0.1)
+                    else:
+                        rate = 0.95 if kind == "fusetake" else 0.85
+                        self.assertLess(
+                            side[depth < -t].max(), rate * side[depth > t].max()
+                        )
                 depth = bow.cross[432] @ [np.cos(a[432]), 0.0, -np.sin(a[432])]
-                self.assertAlmostEqual(np.ptp(depth), 7 * 100 / 33, delta=0.1)
+                # 矢摺り節の厚みは7分。丸木弓は、そこが約29 mm。
+                thick, near = (29.0, 0.3) if wood else (7 * 100 / 33, 0.1)
+                self.assertAlmostEqual(np.ptp(depth), thick, delta=near)
                 for d in (brace, brace + 50.0, 400.0, full):
                     p = bow.evaluate(d)
                     ring = p.mesh[:17304].reshape(721, 24, 3)
-                    ring = ring[TIPS[0] + 3 : TIPS[1] - 2]
+                    ring = ring[bow.tips[0] + 3 : bow.tips[1] - 2]
                     q = pins(p.mesh)
                     back = np.interp(ring[:, :, 2], q[::-1, 2], q[::-1, 0])
                     self.assertGreater((ring[:, :, 0] - back).min(), 2.0)
 
     def test_gara(self):
         # 数の決まった籐。矢摺籐と弭のきわの籐は数に入れない。
-        for size in SIZES.values():
+        pitch = {kind: Wakyu(kind).pitch for kind in SIZES}
+        for kind in SIZES:
             for gara in GARA:
-                with self.subTest((size.label, gara)):
-                    up, low, plain = rattan(gara, size.length)
+                with self.subTest((kind, gara)):
+                    up, low, plain = rattan(gara, pitch[kind])
                     n = {"重籐": (36, 28), "相位弓": (22, 15)}.get(gara, (0, 0))
                     self.assertEqual((len(up), len(low)), n)
                     self.assertTrue(all(b < YAZURI[0] for _, b in up))
@@ -153,16 +242,17 @@ class TestWakyu(unittest.TestCase):
                     for (_, end), (start, _) in pairwise(every):
                         self.assertLessEqual(end, start)
         # 相位弓の寄せ方。握りから数える。
-        up, low, _ = rattan("相位弓", 2210.0)
+        up, low, _ = rattan("相位弓", pitch["namisun"])
         for rings, expected in ((up[::-1], [7, 3, 5, 7]), (low, [3, 5, 7])):
             gaps = np.array([b[0] - a[1] for a, b in pairwise(rings)])
             cut = np.flatnonzero(gaps > 10) + 1
             self.assertEqual(np.diff(np.r_[0, cut, len(rings)]).tolist(), expected)
         # 尺籐は、握りのすぐ上から一尺。
-        for size in SIZES.values():
-            a, b = max(rattan("尺籐", size.length)[2], key=lambda r: r[1] - r[0])
+        for kind in SIZES:
+            a, b = max(rattan("尺籐", pitch[kind])[2], key=lambda r: r[1] - r[0])
             self.assertEqual(b, HOLD[0])
-            self.assertAlmostEqual((b - a) * size.length / 720, SHAKU, delta=2.0)
+            long = Wakyu(kind).ds[a:b].sum()
+            self.assertAlmostEqual(long, SHAKU, delta=2.0)
 
 
 class TestArrow(unittest.TestCase):
@@ -176,16 +266,7 @@ class TestArrow(unittest.TestCase):
         self.assertEqual(len(a.faces), len(a.paint))
         self.assertEqual(len(a.faces), len(a.smooth))
         self.assertEqual(set(a.paint), set(range(len(arrow.PAINTS))))
-        # どの部品も閉じていて、面は外を向く。
-        edges = Counter(e for f in a.faces for e in zip(f, f[1:] + f[:1]))
-        for (p, q), n in edges.items():
-            self.assertEqual((n, edges[q, p]), (1, 1))
-        volume = sum(
-            np.linalg.det(v[[f[0], f[i], f[i + 1]]])
-            for f in a.faces
-            for i in range(1, len(f) - 1)
-        )
-        self.assertGreater(volume, 0.0)
+        closed(self, v, a.faces)
 
     def test_vane(self):
         # 羽山は箆の表面から測る。筈側の端は筈のほうへとがり、先のほうは箆に収まる。
@@ -199,7 +280,7 @@ class TestArrow(unittest.TestCase):
             with self.subTest(kind):
                 # 弦は筈の溝に収まる。
                 p = Wakyu(kind).evaluate(brace)
-                string = p.mesh[17304:].reshape(31, 12, 3)[15]
+                string = p.mesh[WOOD:CORD].reshape(31, 12, 3)[15]
                 self.assertLess(abs(string[:, 1] - p.nock[1]).max(), arrow.GROOVE / 2)
 
 

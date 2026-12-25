@@ -22,7 +22,8 @@ PAINTS = [
 class Arrow:
     """閉じた部品を集めた形。部品どうしは頂点を共有しない。"""
 
-    def __init__(self):
+    def __init__(self, names=tuple(p[0] for p in PAINTS)):
+        self.names = list(names)
         self.vertices = np.empty((0, 3))
         self.faces, self.paint, self.smooth = [], [], []
 
@@ -45,7 +46,7 @@ class Arrow:
         for f in faces:
             self.faces.append([int(i) + start for i in (f if volume > 0 else f[::-1])])
         self.vertices = np.vstack([self.vertices, flat])
-        self.paint += [[p[0] for p in PAINTS].index(paint)] * len(faces)
+        self.paint += [self.names.index(paint)] * len(faces)
         self.smooth += [smooth] * (len(faces) - 2) + [False, False]
 
     def tube(self, stations, paint, sides=16):
@@ -68,9 +69,7 @@ def vane():
     羽枝は筈のほうへ寝ているので、筈側の端は斜めにとがる。
     """
     start, stop = FLETCHING
-    t = np.array(
-        [0.0, 0.16, 0.30, 0.44, 0.58, 0.70, 0.79, 0.86, 0.91, 0.95, 0.98, 1.0]
-    )
+    t = np.array([0.0, 0.16, 0.30, 0.44, 0.58, 0.70, 0.79, 0.86, 0.91, 0.95, 0.98, 1.0])
     drop = 0.045 * (2 * t - 0.92) ** 2 + 0.015 * (1 - t) ** 10 + 0.92 * t**13
     high = RIDGE * (1 - drop)
     root = start + (stop - start) * t
